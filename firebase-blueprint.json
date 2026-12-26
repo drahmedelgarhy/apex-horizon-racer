@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Driver Profile",
+      "description": "Player progression, economy credits, XP, level, and unlocked garage inventory.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name shown in garage and lobbies.",
+          "maxLength": 60
+        },
+        "credits": {
+          "type": "number",
+          "description": "In-game currency (CR)."
+        },
+        "xp": {
+          "type": "number",
+          "description": "Total driver experience points."
+        },
+        "level": {
+          "type": "number",
+          "description": "Driver level derived from XP."
+        },
+        "activeCarId": {
+          "type": "string",
+          "description": "Currently selected car document ID.",
+          "maxLength": 128
+        },
+        "ownedTires": {
+          "type": "array",
+          "description": "Unlocked tire compound IDs.",
+          "items": { "type": "string" }
+        },
+        "ownedParts": {
+          "type": "array",
+          "description": "Unlocked chassis/body part IDs.",
+          "items": { "type": "string" }
+        },
+        "racesCompleted": {
+          "type": "number",
+          "description": "Total completed races."
+        },
+        "wins": {
+          "type": "number",
+          "description": "Total 1st place finishes."
+        },
+        "bestSkillChain": {
+          "type": "number",
+          "description": "Highest single skill chain score achieved."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp (Firestore Timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp (Firestore Timestamp)."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "credits",
+        "xp",
+        "level",
+        "activeCarId",
+        "ownedTires",
+        "ownedParts",
+        "racesCompleted",
+        "wins",
+        "bestSkillChain",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Car": {
+      "title": "Custom Car Build",
+      "description": "A player-designed hypercar with chassis, visual aero configuration, tires, upgrades, and PI rating.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Custom car name.",
+          "maxLength": 48
+        },
+        "chassis": {
+          "type": "string",
+          "description": "Chassis ID (valkyrie, gt_apex, spyder_rs, track_proto).",
+          "maxLength": 32
+        },
+        "bodyConfig": {
+          "type": "object",
+          "description": "Visual and aero build configuration (paintColor, accentColor, finish, livery, spoiler, frontSplitter, diffuser, rimStyle, rimColor, rideHeight, bodyWidth, wheelbase)."
+        },
+        "tireId": {
+          "type": "string",
+          "description": "Equipped tire compound ID.",
+          "maxLength": 32
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Upgrade levels 0..5 for engine, turbo, transmission, suspension, brakes, nitro, weight."
+        },
+        "pi": {
+          "type": "number",
+          "description": "Computed Performance Index (100..999)."
+        },
+        "tier": {
+          "type": "string",
+          "description": "Performance tier (D, C, B, A, S, X).",
+          "maxLength": 4
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp (Firestore Timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp (Firestore Timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "chassis",
+        "bodyConfig",
+        "tireId",
+        "upgrades",
+        "pi",
+        "tier",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RaceResult": {
+      "title": "Race Result",
+      "description": "Completed race telemetry entry for global leaderboards and history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver.",
+          "maxLength": 128
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Driver display name.",
+          "maxLength": 60
+        },
+        "trackId": {
+          "type": "string",
+          "description": "Track identifier.",
+          "maxLength": 40
+        },
+        "carName": {
+          "type": "string",
+          "description": "Name of the car raced.",
+          "maxLength": 48
+        },
+        "chassis": {
+          "type": "string",
+          "description": "Chassis ID used.",
+          "maxLength": 32
+        },
+        "pi": {
+          "type": "number",
+          "description": "Car PI at race time."
+        },
+        "tier": {
+          "type": "string",
+          "description": "Car Tier at race time.",
+          "maxLength": 4
+        },
+        "finishTimeMs": {
+          "type": "number",
+          "description": "Race finish time in milliseconds."
+        },
+        "position": {
+          "type": "number",
+          "description": "Finishing position (1..6)."
+        },
+        "skillScore": {
+          "type": "number",
+          "description": "Total skill chain score earned."
+        },
+        "maxMultiplier": {
+          "type": "number",
+          "description": "Peak skill multiplier reached."
+        },
+        "creditsEarned": {
+          "type": "number",
+          "description": "CR awarded for the race."
+        },
+        "xpEarned": {
+          "type": "number",
+          "description": "XP awarded for the race."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Whether the race was an online matchmaking lobby."
+        },
+        "opponentsCount": {
+          "type": "number",
+          "description": "Total opponents faced."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp (Firestore Timestamp)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "driverName",
+        "trackId",
+        "carName",
+        "chassis",
+        "pi",
+        "tier",
+        "finishTimeMs",
+        "position",
+        "skillScore",
+        "maxMultiplier",
+        "creditsEarned",
+        "xpEarned",
+        "isOnline",
+        "opponentsCount",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": "Profile",
+      "description": "Per-user driver profile, credits, XP, level, and unlocked inventory."
+    },
+    "/cars/{carId}": {
+      "schema": "Car",
+      "description": "Player-owned custom car builds created in the Car Builder."
+    },
+    "/race_results/{resultId}": {
+      "schema": "RaceResult",
+      "description": "Recorded race finishes powering the authenticated global leaderboard."
+    }
+  }
+}

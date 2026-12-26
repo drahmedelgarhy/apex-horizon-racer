@@ -1,0 +1,120 @@
+rules_version = '2';
+
+// =============================================================================
+// Assumed Data Model (Apex Horizon: Skyway Rush)
+// =============================================================================
+//
+// ALL WRITES to /profiles, /cars, and /race_results are performed exclusively
+// by the trusted backend (server.js) via the Firebase Admin SDK using
+// verifyIdToken auth, atomic Firestore transactions, server-side catalog
+// pricing, server-computed PI/tier, and race session validation. Direct client
+// writes are completely denied; schema, bounds, and economy invariants are
+// enforced server-side.
+//
+// Collection: /profiles/{userId} (ID: Firebase Auth UID)
+//   - uid: string (1..128, matches userId)
+//   - displayName: string (1..48, sanitized, no email/PII)
+//   - credits: int (server-managed, initial 12000, cap 10000000)
+//   - xp: int (server-managed, initial 0)
+//   - level: int (server-computed from xp, initial 1)
+//   - activeCarId: string (0..128)
+//   - ownedTires: list<string> (initial ['street_eco'])
+//   - ownedParts: list<string> (initial 10 starter part keys)
+//   - racesCompleted: int (server-incremented, initial 0)
+//   - wins: int (server-incremented, initial 0)
+//   - bestSkillChain: int (server-tracked, initial 0)
+//   - createdAt: timestamp (serverTimestamp)
+//   - updatedAt: timestamp (serverTimestamp)
+//
+// Collection: /cars/{carId} (ID: Firestore auto-generated ID)
+//   - ownerId: string (1..128, Firebase Auth UID)
+//   - name: string (1..48)
+//   - chassis: string enum (valkyrie, gt_apex, spyder_rs, track_proto)
+//   - bodyConfig: map (12 keys: paintColor, accentColor, rimColor hex #RRGGBB;
+//       finish, livery, spoiler, frontSplitter, diffuser, rimStyle enums;
+//       rideHeight, bodyWidth, wheelbase int 0..2)
+//   - tireId: string enum (street_eco, sport_grip, drift_pro, semi_slick, racing_slick, hyper_track)
+//   - upgrades: map (7 keys: engine, turbo, transmission, suspension, brakes, nitro, weight; int 0..5)
+//   - pi: int (server-computed, 100..999)
+//   - tier: string enum (server-computed: D, C, B, A, S, X)
+//   - createdAt: timestamp (serverTimestamp)
+//   - updatedAt: timestamp (serverTimestamp)
+//
+// Collection: /race_results/{resultId} (ID: Firestore auto-generated ID, PII-free)
+//   - ownerId: string (1..128, Firebase Auth UID)
+//   - driverName: string (1..48, sanitized, no email/PII)
+//   - trackId: string enum (sierra_canyon, red_rock_volcano, pacific_horizon)
+//   - carName: string (1..48)
+//   - chassis: string enum (valkyrie, gt_apex, spyder_rs, track_proto)
+//   - pi: int (server-sourced, 100..999)
+//   - tier: string enum (server-sourced: D, C, B, A, S, X)
+//   - finishTimeMs: int (server-validated, 20000..600000)
+//   - position: int (1..6, <= opponentsCount + 1)
+//   - skillScore: int (0..120000)
+//   - maxMultiplier: number (1..6)
+//   - creditsEarned: int (server-computed)
+//   - xpEarned: int (server-computed)
+//   - isOnline: bool
+//   - opponentsCount: int (1..5)
+//   - createdAt: timestamp (serverTimestamp)
+//
+// =============================================================================
+// Access Matrix
+// =============================================================================
+//
+// /profiles/{userId}:
+//   - get:    owner only (isOwner(userId))
+//   - list:   denied (false)
+//   - write:  denied (server-owned via server.js Firebase Admin SDK)
+//
+// /cars/{carId}:
+//   - get:    owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid)
+//   - list:   owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid)
+//   - write:  denied (server-owned via server.js Firebase Admin SDK)
+//
+// /race_results/{resultId}:
+//   - get:    any authenticated user (PII-free leaderboard entry)
+//   - list:   any authenticated user (PII-free leaderboard query via onSnapshot)
+//   - write:  denied (server-owned via server.js Firebase Admin SDK)
+//
+// All other paths: denied by default.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Core Helpers ----
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ---- Collection Rules ----
+
+    match /profiles/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow write: if false;
+    }
+
+    match /cars/{carId} {
+      allow get, list: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /race_results/{resultId} {
+      allow get, list: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

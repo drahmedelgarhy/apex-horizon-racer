@@ -2018,7 +2018,8 @@ export class RaceEngine {
     this.camera.up.lerp(targetUp, instant ? 1 : Math.min(1, dt * 10));
     this.camera.lookAt(this.camSmoothLook);
 
-    const baseFov = this.cameraMode === 'cockpit' ? 68 : this.cameraMode === 'close' ? 63 : 59;
+    const portraitFactor = this.camera.aspect < 1.05 ? THREE.MathUtils.clamp(1.05 - this.camera.aspect, 0, 0.6) : 0;
+    const baseFov = (this.cameraMode === 'cockpit' ? 68 : this.cameraMode === 'close' ? 63 : 59) + portraitFactor * 18;
     const fovMotionScale = this.reduceMotion ? 0.35 : 1.0;
     const boostFov = ((this.lastPhysOut?.isNitro ? 5.5 : 0) + (isBoosting ? 4.5 : 0)) * fovMotionScale;
     const targetFov = baseFov + Math.min(17, (speedMs / 95) * 16) * fovMotionScale + boostFov;

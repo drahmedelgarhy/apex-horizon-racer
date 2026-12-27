@@ -138,6 +138,7 @@ const state = {
   qualityPreset: detectDefaultQuality() as QualityPreset,
   settings: initialSettings as DriverSettings,
   showcasePreset: 'overview' as ShowcaseCameraPreset,
+  mobileStatsExpanded: false,
   user: null as User | null,
   profile: null as DriverProfile | null,
   cars: [createStarterCar()] as CarBuild[],
@@ -1484,23 +1485,24 @@ function renderUI(): void {
     const steerMode = state.settings.mobileSteerMode;
     const feelId = state.settings.feelProfile;
     uiLayer.innerHTML = `
-      <div class="topbar">
+      <div class="topbar race-topbar">
         <div class="brand">
           <button id="btn-exit-race" class="btn btn-ghost btn-sm">خروج</button>
-          <div>
-            <div class="brand-title">${isFreeRoam ? `🌍 عالم مفتوح — ${trackDef.nameAr}` : trackDef.nameAr}</div>
+          <div class="race-brand-meta">
+            <div class="brand-title">${isFreeRoam ? `🌍 ${trackDef.nameAr}` : trackDef.nameAr}</div>
             <div class="brand-sub ltr">${state.activeCar.name} · ${stats.tier} ${stats.pi}</div>
           </div>
         </div>
         <div class="hud-pills">
-          <span id="hud-fps" class="pill ltr" style="font-size:11px; color:#93c5fd;">60 FPS</span>
-          ${renderTimeOfDaySwitcher()}
-          ${renderQualitySwitcher()}
+          <span id="hud-fps" class="pill ltr desktop-only-topbar" style="font-size:11px; color:#93c5fd;">60 FPS</span>
+          <span class="desktop-only-topbar">${renderTimeOfDaySwitcher()}</span>
+          <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
           <button id="btn-drift-mode" class="btn btn-feel-mode ${feelId} btn-sm" title="تبديل نمط استجابة القيادة Comfort / Sport / Pro (M)">${FEEL_PROFILE_BADGE_AR[feelId]}</button>
-          <button id="btn-telemetry-hud" class="btn btn-ghost btn-sm" title="إظهار أو إخفاء لوحة القياسات الهندسية الحية (T)">📊 القياسات (T)</button>
-          <button id="btn-recover" class="btn btn-recover btn-sm" title="إعادة السيارة فوراً لمنتصف الطريق (R)">↩ للطريق (R)</button>
-          <button id="btn-cam" class="btn btn-ghost btn-sm">كاميرا: خلفية (C)</button>
-          <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇 صامت' : '🔊 صوت'}</button>
+          <button id="btn-mobile-steer-cycle" class="btn btn-ghost btn-sm mobile-only-pill" title="تبديل تحكم التوجيه">${steerMode === 'wheel' ? '🛞 دركسيون' : steerMode === 'tilt' ? '📱 إمالة' : '◀▶ أزرار'}</button>
+          <button id="btn-telemetry-hud" class="btn btn-ghost btn-sm desktop-only-topbar" title="إظهار أو إخفاء لوحة القياسات الهندسية الحية (T)">📊 القياسات (T)</button>
+          <button id="btn-recover" class="btn btn-recover btn-sm" title="إعادة السيارة فوراً لمنتصف الطريق (R)"><span class="nav-lbl-full">↩ للطريق (R)</span><span class="nav-lbl-compact">↩ طريق</span></button>
+          <button id="btn-cam" class="btn btn-ghost btn-sm"><span class="nav-lbl-full">كاميرا: خلفية (C)</span><span class="nav-lbl-compact">🎥</span></button>
+          <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇' : '🔊'}</button>
         </div>
       </div>
 
@@ -1533,7 +1535,7 @@ function renderUI(): void {
             <span id="start-light-5" class="start-light"></span>
           </div>
           <div class="launch-rpm-box">
-            <div id="launch-rpm-title" class="launch-rpm-title">اضغط بنزين (W) وثبّت الـ RPM في المنطقة الخضراء للانطلاق المثالي</div>
+            <div id="launch-rpm-title" class="launch-rpm-title">اضغط بنزين وثبّت الـ RPM في المنطقة الخضراء للانطلاق المثالي</div>
             <div class="launch-rpm-track">
               <div class="launch-sweet-zone"></div>
               <div id="launch-rpm-needle" class="launch-rpm-needle" style="width:12%;"></div>
@@ -1657,34 +1659,35 @@ function renderUI(): void {
     return;
   }
 
-  // HUB SCREEN — shift car camera left cleanly whenever the customization drawer opens!
+  // HUB SCREEN — shift car camera left (landscape/desktop) or upward (portrait) whenever the customization drawer opens!
   showroom?.setDrawerOffset(state.drawerOpen);
   const driverSnap = computeDriverSnapshot(state.profile);
   const activeChassisDef = getChassisDef(state.activeCar.chassis);
   const activeAudioDef = getEngineAudioProfileForChassis(state.activeCar.chassis);
   uiLayer.innerHTML = `
-    <div class="topbar">
+    <div class="topbar hub-topbar">
       <div class="brand">
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub">Simcade Balanced Physics • 14 ماركة وبصمة صوتية مستقلة</div>
+          <div class="brand-sub desktop-only-topbar">Simcade Balanced Physics • 14 ماركة وبصمة صوتية مستقلة</div>
         </div>
       </div>
 
       <div class="hud-pills">
-        ${renderTimeOfDaySwitcher()}
-        ${renderQualitySwitcher()}
+        <span class="desktop-only-topbar">${renderTimeOfDaySwitcher()}</span>
+        <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
         <div class="pill cr ltr">CR ${getCredits().toLocaleString()}</div>
         <div class="pill tier-pill" style="border-color:${getTierColor(stats.tier)}; color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</div>
+        <button id="btn-fullscreen" class="btn btn-ghost btn-sm" title="ملء الشاشة">⛶</button>
         <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇' : '🔊'}</button>
         ${
           state.user
             ? `
-          <button id="btn-signout" class="btn btn-ghost btn-sm">${state.user.displayName || 'سائق'} (خروج)</button>
+          <button id="btn-signout" class="btn btn-ghost btn-sm">${state.user.displayName || 'سائق'}</button>
         `
             : `
-          <button id="btn-signin" class="btn btn-online btn-sm">تسجيل الدخول بـ Google</button>
+          <button id="btn-signin" class="btn btn-online btn-sm"><span class="nav-lbl-full">تسجيل الدخول بـ Google</span><span class="nav-lbl-compact">دخول Google</span></button>
         `
         }
       </div>
@@ -1692,20 +1695,25 @@ function renderUI(): void {
 
     <div class="hub-shell ${state.drawerOpen ? 'drawer-open' : ''}">
       <div class="hub-top-grid">
-        <div class="car-card-floating">
+        <div class="car-card-floating ${state.mobileStatsExpanded ? 'mobile-expanded' : ''}">
           <div class="car-title-row">
-            <div>
+            <div class="car-title-meta">
               <div class="ltr" style="font-size:10px; font-weight:700; letter-spacing:1.1px; color:var(--lux-champagne);">${activeChassisDef.brand} · ${activeChassisDef.drivetrain} · ${state.settings.feelProfile.toUpperCase()}</div>
-              <strong style="font-size:15px;">${state.activeCar.name}</strong>
-              <div style="font-size:10px; color:var(--text-dim);">${activeChassisDef.categoryAr} · 🔊 ${activeAudioDef.labelAr}</div>
+              <strong class="car-name-heading">${state.activeCar.name}</strong>
+              <div class="car-audio-sub">${activeChassisDef.categoryAr} · 🔊 ${activeAudioDef.labelAr}</div>
             </div>
-            <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
+            <div class="car-badge-actions">
+              <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
+              <button type="button" id="btn-toggle-car-stats" class="mobile-stats-toggle">${state.mobileStatsExpanded ? 'إخفاء ▴' : '📊 المواصفات ▾'}</button>
+            </div>
           </div>
-          <div class="stat-row"><span>السرعة القصوى</span><div class="stat-bar"><div class="stat-fill" style="width:${Math.min(100, (stats.topSpeedKmh / 440) * 100)}%"></div></div><span class="ltr">${stats.topSpeedKmh}</span></div>
-          <div class="stat-row"><span>التسارع</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.accel}%"></div></div><span class="ltr">${stats.accel}</span></div>
-          <div class="stat-row"><span>الثبات</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.grip}%"></div></div><span class="ltr">${stats.grip}</span></div>
-          <div class="stat-row"><span>النيترو</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.nitroPower}%"></div></div><span class="ltr">${stats.nitroPower}</span></div>
-          <div class="stat-row"><span>الديناميكا</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.aero}%"></div></div><span class="ltr">${stats.aero}</span></div>
+          <div class="car-stats-collapsible">
+            <div class="stat-row"><span>السرعة القصوى</span><div class="stat-bar"><div class="stat-fill" style="width:${Math.min(100, (stats.topSpeedKmh / 440) * 100)}%"></div></div><span class="ltr">${stats.topSpeedKmh}</span></div>
+            <div class="stat-row"><span>التسارع</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.accel}%"></div></div><span class="ltr">${stats.accel}</span></div>
+            <div class="stat-row"><span>الثبات</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.grip}%"></div></div><span class="ltr">${stats.grip}</span></div>
+            <div class="stat-row"><span>النيترو</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.nitroPower}%"></div></div><span class="ltr">${stats.nitroPower}</span></div>
+            <div class="stat-row"><span>الديناميكا</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.aero}%"></div></div><span class="ltr">${stats.aero}</span></div>
+          </div>
 
           ${
             state.authNotice
@@ -1720,16 +1728,18 @@ function renderUI(): void {
         </div>
 
         <div class="hub-nav-strip">
-          <button class="btn btn-ghost" data-open-tab="builder">🎨 الجراج وتصميم السيارة</button>
-          <button class="btn btn-ghost" data-open-tab="tires">🛞 متجر الإطارات والجنوط</button>
-          <button class="btn btn-ghost" data-open-tab="upgrades">⚡ تطوير الأداء</button>
-          <button class="btn btn-ghost" data-open-tab="driver">👤 ملف السائق والتحديات (${driverSnap.license.badge})</button>
-          <button class="btn btn-ghost" data-open-tab="settings">⚙️ إعدادات القيادة والصوت</button>
-          <button class="btn btn-ghost" data-open-tab="leaderboard">🏆 لوحة المتصدرين</button>
+          <button class="btn btn-ghost" data-open-tab="builder"><span class="nav-lbl-full">🎨 الجراج وتصميم السيارة</span><span class="nav-lbl-compact">🎨 الجراج</span></button>
+          <button class="btn btn-ghost" data-open-tab="tires"><span class="nav-lbl-full">🛞 متجر الإطارات والجنوط</span><span class="nav-lbl-compact">🛞 الإطارات</span></button>
+          <button class="btn btn-ghost" data-open-tab="upgrades"><span class="nav-lbl-full">⚡ تطوير الأداء</span><span class="nav-lbl-compact">⚡ التطوير</span></button>
+          <button class="btn btn-ghost" data-open-tab="driver"><span class="nav-lbl-full">👤 ملف السائق والتحديات (${driverSnap.license.badge})</span><span class="nav-lbl-compact">👤 السائق (${driverSnap.license.badge})</span></button>
+          <button class="btn btn-ghost" data-open-tab="settings"><span class="nav-lbl-full">⚙️ إعدادات القيادة والصوت</span><span class="nav-lbl-compact">⚙️ الإعدادات</span></button>
+          <button class="btn btn-ghost" data-open-tab="leaderboard"><span class="nav-lbl-full">🏆 لوحة المتصدرين</span><span class="nav-lbl-compact">🏆 المتصدرون</span></button>
         </div>
       </div>
 
       <div class="hub-bottom">
+        <div class="portrait-pro-tip">📱 <strong>أفضل وضع للقيادة والسباق:</strong> بالعرض (Landscape) بكلتا اليدين — أو عدّل سيارتك والعب بالطول بحرية</div>
+
         <div class="showcase-cam-bar">
           ${SHOWCASE_PRESETS.map(
             (p) =>
@@ -1758,25 +1768,27 @@ function renderUI(): void {
           <button id="btn-fleet-next" class="fleet-arrow" title="السيارة التالية">›</button>
         </div>
 
-        <div class="track-cards">
-          ${TRACKS.map(
-            (t) => `
-            <div class="track-card ${state.selectedTrack === t.id ? 'active' : ''}" data-track="${t.id}">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <h4>${t.nameAr}</h4>
-                <span class="ltr" style="font-size:11px; color:var(--accent-gold);">${t.lengthLabel}</span>
+        <div class="hub-launch-row">
+          <div class="track-cards">
+            ${TRACKS.map(
+              (t) => `
+              <div class="track-card ${state.selectedTrack === t.id ? 'active' : ''}" data-track="${t.id}">
+                <div class="track-card-head">
+                  <h4>${t.nameAr}</h4>
+                  <span class="ltr track-len-badge">${t.lengthLabel}</span>
+                </div>
+                <p>${t.subtitleAr}</p>
               </div>
-              <p>${t.subtitleAr}</p>
-            </div>
-          `
-          ).join('')}
-        </div>
+            `
+            ).join('')}
+          </div>
 
-        <div class="hub-cta-bar">
-          <div class="hub-cta-actions">
-            <button id="btn-play-ai" class="btn btn-primary" style="padding:11px 20px; font-size:14px;">▶ ابدأ السباق (ضد AI)</button>
-            <button id="btn-play-freeroam" class="btn btn-freeroam" style="padding:11px 20px; font-size:14px;">🌍 جولة حرة (عالم مفتوح)</button>
-            <button id="btn-play-online" class="btn btn-online" style="padding:11px 18px; font-size:14px;">🌐 سباق أونلاين</button>
+          <div class="hub-cta-bar">
+            <div class="hub-cta-actions">
+              <button id="btn-play-ai" class="btn btn-primary btn-cta-main"><span class="nav-lbl-full">▶ ابدأ السباق (ضد AI)</span><span class="nav-lbl-compact">▶ سباق AI</span></button>
+              <button id="btn-play-freeroam" class="btn btn-freeroam btn-cta-main"><span class="nav-lbl-full">🌍 جولة حرة (عالم مفتوح)</span><span class="nav-lbl-compact">🌍 جولة حرة</span></button>
+              <button id="btn-play-online" class="btn btn-online btn-cta-main"><span class="nav-lbl-full">🌐 سباق أونلاين</span><span class="nav-lbl-compact">🌐 أونلاين</span></button>
+            </div>
           </div>
         </div>
       </div>
@@ -1909,8 +1921,24 @@ function bindRaceEvents(): void {
     const mode = raceEngine?.toggleCamera();
     if (mode) {
       const btn = document.getElementById('btn-cam');
-      if (btn) btn.textContent = `كاميرا: ${CAMERA_MODE_LABELS[mode]} (C)`;
+      if (btn) {
+        btn.innerHTML = `<span class="nav-lbl-full">كاميرا: ${CAMERA_MODE_LABELS[mode]} (C)</span><span class="nav-lbl-compact">🎥</span>`;
+      }
     }
+  });
+  document.getElementById('btn-mobile-steer-cycle')?.addEventListener('click', () => {
+    const order: MobileSteerMode[] = ['wheel', 'buttons', 'tilt'];
+    const curIdx = order.indexOf(state.settings.mobileSteerMode);
+    const nextMode = order[(curIdx + 1) % order.length];
+    updateSettings((s) => {
+      s.mobileSteerMode = nextMode;
+    });
+    const labels: Record<MobileSteerMode, string> = {
+      wheel: '🛞 الدركسيون الافتراضي',
+      buttons: '◀▶ أزرار التوجيه',
+      tilt: '📱 التوجيه بإمالة الهاتف'
+    };
+    showToast(`تحكم الموبايل: ${labels[nextMode]}`);
   });
   document.getElementById('btn-mute')?.addEventListener('click', () => {
     audio.setMuted(!audio.isMuted());
@@ -1982,6 +2010,23 @@ function bindRaceEvents(): void {
 
 function bindHubEvents(): void {
   bindQualityButtons();
+  document.getElementById('btn-toggle-car-stats')?.addEventListener('click', () => {
+    state.mobileStatsExpanded = !state.mobileStatsExpanded;
+    renderUI();
+  });
+  document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
+    const docEl = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+    const doc = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => Promise<void> };
+    if (document.fullscreenElement || doc.webkitFullscreenElement) {
+      void (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.());
+    } else if (docEl.requestFullscreen || docEl.webkitRequestFullscreen) {
+      void (docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.()).catch(() => {
+        showToast('على آيفون Safari: اضغط زر القائمة بجانب الرابط واختر "إخفاء شريط الأدوات" لملء الشاشة');
+      });
+    } else {
+      showToast('على آيفون Safari: اضغط زر القائمة بجانب الرابط واختر "إخفاء شريط الأدوات" لملء الشاشة');
+    }
+  });
   document.querySelectorAll<HTMLElement>('[data-fleet-car]').forEach((el) => {
     el.addEventListener('click', () => {
       const id = el.dataset.fleetCar as ChassisId;

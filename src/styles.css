@@ -1399,5 +1399,598 @@ body,
   pointer-events: auto;
 }
 
+/* ============================================================================
+   v7.1 AAA Mobile-Native Responsive Architecture (iOS Safari + Android Chrome)
+   Supports BOTH Landscape (Recommended Pro Racing) & Portrait (Garage + Play)
+   with 100dvh dynamic viewport height & notch/toolbar safe-area insets.
+   ============================================================================ */
+
+html,
+body,
+#app {
+  height: 100%;
+  height: 100dvh;
+}
+
+.nav-lbl-compact,
+.mobile-only-pill,
+.mobile-stats-toggle,
+.portrait-pro-tip {
+  display: none;
+}
+.nav-lbl-full {
+  display: inline;
+}
+.car-stats-collapsible {
+  display: block;
+}
+.car-name-heading {
+  font-size: 15px;
+  display: block;
+}
+.car-audio-sub {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.car-badge-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.hub-launch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.track-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.track-len-badge {
+  font-size: 11px;
+  color: var(--accent-gold);
+  white-space: nowrap;
+}
+.btn-cta-main {
+  padding: 11px 20px;
+  font-size: 14px;
+}
+
+/* Shared Mobile & Tablet Ergonomics */
+@media (pointer: coarse), (max-width: 932px), (max-height: 500px) {
+  .desktop-only-topbar {
+    display: none !important;
+  }
+  .nav-lbl-full {
+    display: none;
+  }
+  .nav-lbl-compact {
+    display: inline;
+  }
+  .mobile-only-pill {
+    display: inline-flex;
+  }
+
+  .topbar {
+    padding: calc(6px + env(safe-area-inset-top, 0px))
+      calc(10px + env(safe-area-inset-right, 0px))
+      6px
+      calc(10px + env(safe-area-inset-left, 0px));
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .hud-pills {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  .brand {
+    gap: 7px;
+    min-width: 0;
+  }
+  .brand-badge {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
+    border-radius: 8px;
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .race-brand-meta {
+    min-width: 0;
+  }
+  .race-brand-meta .brand-title,
+  .race-brand-meta .brand-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 175px;
+  }
+  .pill {
+    padding: 3px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .topbar .btn-sm {
+    padding: 4px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  /* Collapsible Car Specs Card — sleek 1-line badge by default, expands on tap */
+  .mobile-stats-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid rgba(232, 198, 134, 0.45);
+    background: rgba(15, 23, 42, 0.84);
+    color: #fde68a;
+    font-family: 'Cairo', sans-serif;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .car-title-row {
+    margin-bottom: 0;
+    gap: 8px;
+  }
+  .car-stats-collapsible {
+    display: none;
+    margin-top: 7px;
+  }
+  .car-card-floating.mobile-expanded .car-stats-collapsible {
+    display: block;
+  }
+
+  .hub-nav-strip::-webkit-scrollbar,
+  .showcase-cam-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .touch-controls {
+    display: flex;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 0
+      calc(12px + env(safe-area-inset-right, 0px))
+      0
+      calc(12px + env(safe-area-inset-left, 0px));
+  }
+  .hud-controls-hint {
+    display: none;
+  }
+}
+
+/* 1) Short Mobile Landscape (e.g. iOS Safari Landscape 740x288 up to Fullscreen 932x430) */
+@media (max-height: 500px) {
+  .hub-shell {
+    height: 100dvh;
+    overflow: hidden;
+    justify-content: space-between;
+    padding: calc(40px + env(safe-area-inset-top, 0px))
+      calc(12px + env(safe-area-inset-right, 0px))
+      calc(6px + env(safe-area-inset-bottom, 0px))
+      calc(12px + env(safe-area-inset-left, 0px));
+    gap: 4px;
+  }
+  .hub-top-grid {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .car-card-floating {
+    width: auto;
+    max-width: 280px;
+    padding: 5px 10px;
+    border-radius: 11px;
+  }
+  .car-name-heading {
+    font-size: 13px;
+  }
+  .car-audio-sub {
+    display: none;
+  }
+  .car-card-floating.mobile-expanded {
+    position: relative;
+    z-index: 26;
+    width: 260px;
+  }
+  .car-card-floating.mobile-expanded .car-audio-sub {
+    display: block;
+  }
+  .car-badge-actions {
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+  }
+  .tier-badge {
+    font-size: 11px;
+    padding: 1px 6px;
+  }
+
+  .hub-nav-strip {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 5px;
+    max-width: 58vw;
+    scrollbar-width: none;
+  }
+  .hub-nav-strip .btn {
+    flex: 0 0 auto;
+    padding: 4px 9px;
+    font-size: 11px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .hub-bottom {
+    gap: 5px;
+  }
+  .showcase-cam-bar {
+    display: none;
+  }
+  .car-fleet-wrap {
+    margin-bottom: 0;
+  }
+  .fleet-pill {
+    min-width: 110px;
+    padding: 3px 8px;
+    border-radius: 9px;
+  }
+  .fleet-name {
+    font-size: 11px;
+  }
+  .fleet-cat {
+    font-size: 9.5px;
+  }
+  .fleet-arrow {
+    width: 26px;
+    height: 26px;
+    font-size: 14px;
+  }
+
+  .hub-launch-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+  }
+  .track-cards {
+    flex: 1;
+    min-width: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .track-card {
+    padding: 5px 7px;
+    border-radius: 9px;
+  }
+  .track-card h4 {
+    font-size: 10.5px;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .track-len-badge {
+    font-size: 9.5px;
+  }
+  .track-card p {
+    display: none;
+  }
+  .hub-cta-bar {
+    flex-shrink: 0;
+  }
+  .hub-cta-actions {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  .btn-cta-main {
+    padding: 6px 11px;
+    font-size: 11.5px;
+    border-radius: 9px;
+    white-space: nowrap;
+  }
+
+  /* Side Drawer in Short Landscape: keeps 3D car visible on the left half */
+  .hub-shell.drawer-open {
+    padding-right: calc(12px + env(safe-area-inset-right, 0px));
+  }
+  .hub-shell.drawer-open .hub-bottom,
+  .hub-shell.drawer-open .hub-nav-strip {
+    display: none;
+  }
+  .drawer-panel {
+    top: calc(40px + env(safe-area-inset-top, 0px));
+    bottom: 6px;
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    width: min(355px, 53vw);
+    border-radius: 14px;
+  }
+  .drawer-header {
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .drawer-tabs {
+    padding: 4px 6px;
+  }
+  .drawer-tab {
+    padding: 4px 3px;
+    font-size: 10.5px;
+  }
+  .drawer-body {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .drawer-footer {
+    padding: 6px 10px;
+  }
+
+  /* Race HUD in Short Landscape — Bottom-Center Speedo between Left Wheel & Right Pedals */
+  .hud-pos-box {
+    top: calc(40px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    padding: 4px 9px;
+    border-radius: 10px;
+  }
+  .hud-pos-num {
+    font-size: 18px;
+  }
+  .hud-dist-box {
+    top: calc(40px + env(safe-area-inset-top, 0px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    padding: 4px 9px;
+    border-radius: 10px;
+  }
+  #hud-dist {
+    font-size: 15px !important;
+  }
+  .hud-surface-pill {
+    top: calc(42px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 2px 9px;
+    font-size: 10px;
+  }
+  .hud-speedo {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    min-width: 122px;
+    padding: 5px 10px;
+    border-radius: 12px;
+  }
+  .speed-val {
+    font-size: 25px;
+  }
+  .hud-progress-track {
+    bottom: 2px;
+    width: 118px;
+    height: 4px;
+  }
+  .touch-wheel-pad {
+    width: 96px;
+    height: 96px;
+  }
+  .touch-wheel-ring {
+    width: 80px;
+    height: 80px;
+  }
+  .touch-group {
+    gap: 6px;
+  }
+  .touch-btn {
+    width: 45px;
+    height: 45px;
+    font-size: 10.5px;
+  }
+  .touch-btn.gas {
+    width: 53px;
+    height: 53px;
+    font-size: 11.5px;
+  }
+}
+
+/* 2) Mobile Portrait (e.g. iPhone Safari Portrait 390x664 up to 430x932) */
+@media (max-width: 640px) and (min-height: 501px) {
+  .hub-shell {
+    height: 100dvh;
+    overflow: hidden;
+    justify-content: space-between;
+    padding: calc(46px + env(safe-area-inset-top, 0px))
+      10px
+      calc(10px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
+  }
+  .hub-top-grid {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .car-card-floating {
+    width: 100%;
+    padding: 7px 11px;
+    border-radius: 13px;
+  }
+  .car-name-heading {
+    font-size: 14px;
+  }
+  .car-badge-actions {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  .hub-nav-strip {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .hub-nav-strip .btn {
+    flex: 0 0 auto;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .portrait-pro-tip {
+    display: block;
+    text-align: center;
+    font-size: 10.5px;
+    color: #fde68a;
+    background: rgba(10, 15, 28, 0.78);
+    border: 1px solid rgba(232, 198, 134, 0.38);
+    padding: 4px 10px;
+    border-radius: 999px;
+    backdrop-filter: blur(8px);
+  }
+
+  .hub-bottom {
+    gap: 6px;
+  }
+  .showcase-cam-bar {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .showcase-cam-bar .seg-btn {
+    padding: 3px 8px;
+    font-size: 10.5px;
+    white-space: nowrap;
+  }
+  .fleet-pill {
+    min-width: 112px;
+    padding: 4px 8px;
+  }
+  .track-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .track-card {
+    padding: 6px 7px;
+    border-radius: 10px;
+  }
+  .track-card-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  .track-card h4 {
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  .track-card p {
+    display: none;
+  }
+  .hub-cta-actions {
+    display: grid;
+    grid-template-columns: 1.15fr 1.15fr 0.9fr;
+    width: 100%;
+    gap: 6px;
+  }
+  .btn-cta-main {
+    padding: 9px 6px;
+    font-size: 12px;
+    border-radius: 10px;
+    white-space: nowrap;
+    width: 100%;
+  }
+
+  /* Portrait Bottom-Sheet Customization Drawer: top 47dvh shows live 3D car! */
+  .hub-shell.drawer-open {
+    padding-right: 10px;
+  }
+  .hub-shell.drawer-open .hub-bottom,
+  .hub-shell.drawer-open .hub-nav-strip {
+    display: none;
+  }
+  .drawer-panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 53dvh;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .drawer-tabs {
+    overflow-x: auto;
+  }
+  .drawer-tab {
+    font-size: 11px;
+    padding: 6px 3px;
+  }
+
+  /* Portrait Race HUD */
+  .race-brand-meta .brand-sub {
+    display: none;
+  }
+  .hud-pos-box {
+    top: calc(46px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    padding: 5px 10px;
+  }
+  .hud-pos-num {
+    font-size: 20px;
+  }
+  .hud-dist-box {
+    top: calc(46px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    padding: 5px 10px;
+  }
+  .hud-surface-pill {
+    top: calc(104px + env(safe-area-inset-top, 0px));
+    left: 10px;
+  }
+  .hud-speedo {
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    right: 10px;
+    min-width: 116px;
+    padding: 6px 10px;
+    border-radius: 13px;
+  }
+  .speed-val {
+    font-size: 28px;
+  }
+  .touch-wheel-pad {
+    width: 92px;
+    height: 92px;
+  }
+  .touch-wheel-ring {
+    width: 76px;
+    height: 76px;
+  }
+  .touch-group {
+    gap: 5px;
+  }
+  .touch-btn {
+    width: 42px;
+    height: 42px;
+    font-size: 9.8px;
+  }
+  .touch-btn.gas {
+    width: 49px;
+    height: 49px;
+    font-size: 11px;
+  }
+}
+
+
 
 

@@ -644,6 +644,7 @@ export class CarShowroom {
   private lastY = 0;
   private drawerOpen = false;
   private drawerOffsetPx = 0;
+  private drawerOffsetY = 0;
   private viewW = 800;
   private viewH = 500;
 
@@ -1455,8 +1456,8 @@ export class CarShowroom {
     this.viewW = w;
     this.viewH = h;
     this.camera.aspect = w / h;
-    if (Math.abs(this.drawerOffsetPx) > 0.5) {
-      this.camera.setViewOffset(w, h, this.drawerOffsetPx, 0, w, h);
+    if (Math.abs(this.drawerOffsetPx) > 0.5 || Math.abs(this.drawerOffsetY) > 0.5) {
+      this.camera.setViewOffset(w, h, this.drawerOffsetPx, this.drawerOffsetY, w, h);
     } else {
       this.camera.clearViewOffset();
     }
@@ -1517,24 +1518,50 @@ export class CarShowroom {
     this.distance += (this.targetDistance - this.distance) * lerpRate;
     this.lookAt.lerp(this.targetLookAt, lerpRate);
 
-    // Smoothly frame car left of the right-side customization drawer (.drawer-panel max 390px)
-    const desiredDrawerPx = this.drawerOpen && this.viewW >= 720
-      ? Math.min(198, this.viewW * 0.165)
+    // Smoothly frame car: shift left of side drawer on desktop/landscape, or lift upward above bottom-sheet drawer in portrait
+    const aspect = this.viewW / Math.max(1, this.viewH);
+    const isPortrait = aspect < 0.98;
+    const desiredDrawerX = this.drawerOpen && !isPortrait && this.viewW >= 540
+      ? Math.min(198, this.viewW * 0.20)
       : 0;
-    if (Math.abs(desiredDrawerPx - this.drawerOffsetPx) > 0.25) {
-      this.drawerOffsetPx += (desiredDrawerPx - this.drawerOffsetPx) * lerpRate;
-      if (Math.abs(this.drawerOffsetPx) > 0.5) {
-        this.camera.setViewOffset(this.viewW, this.viewH, this.drawerOffsetPx, 0, this.viewW, this.viewH);
+    const desiredDrawerY = this.drawerOpen && isPortrait
+      ? Math.round(this.viewH * 0.21)
+      : 0;
+
+    if (
+      Math.abs(desiredDrawerX - this.drawerOffsetPx) > 0.25 ||
+      Math.abs(desiredDrawerY - this.drawerOffsetY) > 0.25
+    ) {
+      this.drawerOffsetPx += (desiredDrawerX - this.drawerOffsetPx) * lerpRate;
+      this.drawerOffsetY += (desiredDrawerY - this.drawerOffsetY) * lerpRate;
+      if (Math.abs(this.drawerOffsetPx) > 0.5 || Math.abs(this.drawerOffsetY) > 0.5) {
+        this.camera.setViewOffset(
+          this.viewW,
+          this.viewH,
+          this.drawerOffsetPx,
+          this.drawerOffsetY,
+          this.viewW,
+          this.viewH
+        );
       } else {
         this.drawerOffsetPx = 0;
+        this.drawerOffsetY = 0;
         this.camera.clearViewOffset();
       }
       this.camera.updateProjectionMatrix();
     }
 
-    const horizDist = this.distance * Math.cos(this.pitch);
+    // Automatically pull camera back on narrow portrait viewports so nose & rear wing fit 100% centered
+    const aspectDistScale =
+      aspect < 1.32
+        ? THREE.MathUtils.clamp(1.16 / Math.sqrt(Math.max(0.40, aspect)), 1.0, 1.72)
+        : this.viewH < 420
+          ? 1.12
+          : 1.0;
+    const effDist = this.distance * aspectDistScale;
+    const horizDist = effDist * Math.cos(this.pitch);
     const camX = this.lookAt.x + Math.sin(this.angle) * horizDist;
-    const camY = Math.max(0.28, this.lookAt.y + Math.sin(this.pitch) * this.distance);
+    const camY = Math.max(0.28, this.lookAt.y + Math.sin(this.pitch) * effDist);
     const camZ = this.lookAt.z + Math.cos(this.angle) * horizDist;
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(this.lookAt);

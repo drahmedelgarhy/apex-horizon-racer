@@ -9,7 +9,20 @@ import {
   type CarBuild,
   type TrackId
 } from './catalog';
+import { DebugTelemetryOverlay } from './debugTelemetry';
 import type { DriverSettings } from './driverProfile';
+import { DynamicDrivingLine } from './drivingLine';
+import {
+  DRIVING_FEEL_PROFILES,
+  getVehicleHandlingProfile,
+  type DrivingFeelProfileId,
+  type GearboxType
+} from './handlingProfiles';
+import {
+  UnifiedInputManager,
+  type SyntheticGamepadState,
+  type UnifiedInputFrame
+} from './inputManager';
 import {
   configureRendererColor,
   configureSunShadow,
@@ -120,6 +133,7 @@ export interface RaceHUDState {
   nitroPct: number;
   absActive: boolean;
   tcsActive: boolean;
+  escActive: boolean;
   driftAngleDeg: number;
   inTunnel: boolean;
   position: number;
@@ -142,6 +156,8 @@ export interface RaceHUDState {
   surface: SurfaceType;
   cameraMode: CameraMode;
   handlingMode: HandlingMode;
+  feelProfile: DrivingFeelProfileId;
+  virtualWheelDeg: number;
   activeTireMarks: number;
   activeParticles: number;
   worldEventBanner: string;
@@ -258,8 +274,24 @@ export class RaceEngine {
   private audio: GameAudio;
   private config: RaceStartConfig;
   private mode: DriveMode;
-  private handlingMode: HandlingMode = 'pro_drift';
+  private handlingMode: HandlingMode = 'grip';
+  private feelProfile: DrivingFeelProfileId = 'sport';
+  private gearboxType: GearboxType = 'dual_clutch';
   private engineFamily: EngineFamily = 'v12';
+  private inputMgr: UnifiedInputManager;
+  private telemetryOverlay: DebugTelemetryOverlay;
+  private drivingLineMesh!: DynamicDrivingLine;
+  private lastInputFrame: UnifiedInputFrame = {
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    handbrake: false,
+    nitro: false,
+    shiftUp: false,
+    shiftDown: false,
+    source: 'keyboard',
+    virtualWheelDeg: 0
+  };
   private timeOfDay: TimeOfDay;
   private lighting: TimeOfDayLighting;
   private visualStage = 6;
@@ -270,6 +302,7 @@ export class RaceEngine {
   private lastTs = 0;
   private accumulator = 0;
   private disposed = false;
+  private qaLoopPaused = false;
   private cameraMode: CameraMode = 'chase';
   private camBlendTimer = 0;
   private time = 0;
@@ -360,8 +393,13 @@ export class RaceEngine {
     this.audio = audio;
     this.config = config;
     this.mode = config.mode || 'race';
-    this.handlingMode = 'pro_drift';
+    this.feelProfile = config.isOnline ? 'sport' : (config.driverSettings?.feelProfile ?? 'sport');
+    this.handlingMode = this.feelProfile === 'pro' ? 'pro_drift' : 'grip';
+    const vehProfile = getVehicleHandlingProfile(config.playerCar.chassis);
+    this.gearboxType = vehProfile.gearboxType;
     this.engineFamily = getChassisDef(config.playerCar.chassis).engineFamily || 'v12';
+    this.inputMgr = new UnifiedInputManager();
+    this.telemetryOverlay = new DebugTelemetryOverlay(document.body);
     this.timeOfDay = config.timeOfDay || config.driverSettings?.timeOfDay || 'day';
     this.quality = config.quality || getQualityConfig('balanced');
     this.stats = computeCarStats(config.playerCar);
@@ -438,9 +476,10 @@ export class RaceEngine {
     );
     this.scene.add(this.track.group);
 
-    // Pooled dynamic Tire Marks & Driving VFX systems
+    // Pooled dynamic Tire Marks, Driving VFX & optional 3D Dynamic Driving Line systems
     this.tireMarks = new TireMarksSystem(this.scene, this.quality.maxTireMarkSegments);
     this.vfx = new DrivingVFX(this.scene, this.quality.maxParticles);
+    this.drivingLineMesh = new DynamicDrivingLine(this.scene);
 
     // Grid slot & physics initialization (Free Roam starts clean on open road without countdown)
     const laneOffsets = [-4.2, 0, 4.2, -4.2, 0, 4.2];
@@ -454,11 +493,18 @@ export class RaceEngine {
 
     this.physics = new VehiclePhysics(config.playerCar, startS, startD, this.track.totalLength, {
       isClosedLoop: this.track.isClosedLoop,
-      freeHeading360: this.mode === 'freeroam' || this.handlingMode === 'pro_drift',
+      freeHeading360: true,
       handlingMode: this.handlingMode
     });
+    this.physics.setFeelProfile(this.feelProfile);
     if (config.driverSettings) {
       this.setDriverSettings(config.driverSettings);
+    }
+    if (config.isOnline) {
+      // Standardized fair competitive assist policy for ranked online races (Section 10 & 11)
+      this.feelProfile = 'sport';
+      this.physics.setFeelProfile('sport');
+      this.physics.setAssists({ abs: true, tcs: true, esc: true, steerAssist: true });
     }
 
     this.playerRig = buildCarMesh(config.playerCar, {
@@ -496,8 +542,12 @@ export class RaceEngine {
     } else {
       this.phase = 'countdown';
       this.startAtMs = config.startAtMs || this.countdownStartedAtMs + COUNTDOWN_TOTAL_MS;
+      if (config.isOnline) {
+        this.triggerWorldBanner('⚖️ سباق أونلاين تنافسي: تم توحيد نمط المساعدة (SPORT · ABS/TCS/ESC) للعدالة', 4.0);
+      }
     }
     this.audio.unlock();
+    this.audio.setVehicleProfile(config.playerCar.chassis);
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -603,7 +653,31 @@ export class RaceEngine {
   }
 
   public setDriverSettings(settings: DriverSettings): void {
-    this.physics.setAssists({ abs: settings.abs, tcs: settings.tcs });
+    if (!this.config.isOnline) {
+      this.feelProfile = settings.feelProfile;
+      this.handlingMode = this.feelProfile === 'pro' ? 'pro_drift' : 'grip';
+      this.physics.setFeelProfile(this.feelProfile);
+      this.physics.setAssists({
+        abs: settings.abs,
+        tcs: settings.tcs,
+        esc: settings.esc,
+        steerAssist: settings.steerAssist,
+        autoTransmission: settings.autoTransmission
+      });
+    } else {
+      // Competitive online races enforce fair standardized assists while keeping user's auto/manual preference
+      this.physics.setAssists({
+        abs: true,
+        tcs: true,
+        esc: true,
+        steerAssist: true,
+        autoTransmission: settings.autoTransmission
+      });
+    }
+    this.physics.setInputTuning({ steerResponse: settings.steerResponse });
+    this.inputMgr.applySettings(settings);
+    this.drivingLineMesh.setEnabled(settings.drivingLine);
+    this.telemetryOverlay.setVisible(settings.debugTelemetry);
     this.steerSensitivity = settings.steerSensitivity;
     this.reduceMotion = settings.reduceMotion;
     this.audio.setVolumes(settings.volumes);
@@ -630,11 +704,6 @@ export class RaceEngine {
       setVisualStage: (stage: number) => {
         this.setVisualStage(stage);
       },
-      /**
-       * Locks an exact, reproducible coastal cliff overlook camera framing the sculpted car,
-       * curving highway asphalt, hydraulic-eroded Sierra canyon peaks, open 3D Gerstner ocean bay,
-       * Rayleigh/Mie horizon scattering, and multi-layer volumetric clouds in one unobstructed shot!
-       */
       setStageCamera: (s = 2760, tod: TimeOfDay = 'day', stage = 6) => {
         this.phase = 'racing';
         this.startAtMs = Date.now() - 10;
@@ -647,7 +716,6 @@ export class RaceEngine {
 
         const smp = this.track.sampleAt(s);
         const carPos = this.playerRig.root.position.clone();
-        // Elevated coastal overlook right of highway: captures car + road + left ocean bay waves + right eroded cliffs + sky clouds
         const camPos = carPos
           .clone()
           .addScaledVector(smp.tangent, -11.8)
@@ -666,7 +734,6 @@ export class RaceEngine {
         this.camera.lookAt(camLook);
         this.camera.updateProjectionMatrix();
 
-        // Keep sun shadow frustum centered squarely on car & visible road
         const sunOffset = this.lighting.sunDir.clone().multiplyScalar(115);
         this.sun.position.copy(carPos).add(sunOffset);
         this.sun.target.position.copy(carPos);
@@ -694,31 +761,94 @@ export class RaceEngine {
       setHandlingMode: (mode: HandlingMode) => {
         this.setHandlingMode(mode);
       },
+      setFeelProfile: (profile: DrivingFeelProfileId) => {
+        this.setFeelProfile(profile, true);
+      },
+      setAssists: (opts: {
+        abs?: boolean;
+        tcs?: boolean;
+        esc?: boolean;
+        steerAssist?: boolean;
+        autoTransmission?: boolean;
+      }) => {
+        this.physics.setAssists(opts);
+      },
+      setTelemetryVisible: (visible: boolean) => {
+        this.telemetryOverlay.setVisible(visible);
+      },
+      setDrivingLine: (enabled: boolean) => {
+        this.drivingLineMesh.setEnabled(enabled);
+      },
+      setSyntheticGamepad: (pad: SyntheticGamepadState | null) => {
+        this.inputMgr.setSyntheticGamepad(pad);
+      },
+      setVirtualWheel: (norm: number, active: boolean) => {
+        this.inputMgr.setVirtualWheelSteer(norm, active);
+      },
+      setTiltDeg: (deg: number) => {
+        this.inputMgr.setTiltAngleDeg(deg);
+      },
+      manualShift: (dir: 1 | -1) => {
+        if (dir > 0) this.physics.shiftUp();
+        else this.physics.shiftDown();
+      },
+      getAudioDiagnostics: () => this.audio.getAudioDiagnostics(),
       recoverToRoad: () => {
         this.recoverToRoad();
       },
       skipCountdown: () => {
         this.startAtMs = Date.now() - 10;
       },
-      /** Advances real 120Hz physics, tire marks, VFX & camera deterministically for QA capture */
+      setPausedLoop: (paused: boolean) => {
+        this.qaLoopPaused = paused;
+        if (paused) {
+          cancelAnimationFrame(this.rafId);
+        } else if (!this.disposed) {
+          this.lastTs = performance.now();
+          this.rafId = requestAnimationFrame(this.loop);
+        }
+      },
+      /** Advances real 120Hz physics, tire marks, VFX, telemetry & camera deterministically for QA capture */
       simulate: (
         steps: number,
-        input?: Partial<{ throttle: number; brake: number; steer: number; nitro: boolean; handbrake: boolean }>
+        input?: Partial<{
+          throttle: number;
+          brake: number;
+          steer: number;
+          nitro: boolean;
+          handbrake: boolean;
+          useUnifiedInput: boolean;
+        }>
       ) => {
-        const ctrl = {
-          throttle: input?.throttle ?? 0,
-          brake: input?.brake ?? 0,
-          steer: input?.steer ?? 0,
-          nitro: Boolean(input?.nitro),
-          handbrake: Boolean(input?.handbrake)
-        };
-        const n = Math.max(1, Math.min(600, Math.round(steps)));
+        const useLiveInput = Boolean(input?.useUnifiedInput);
+        let ctrl: UnifiedInputFrame = useLiveInput
+          ? this.readControls(FIXED_DT)
+          : {
+              throttle: input?.throttle ?? 0,
+              brake: input?.brake ?? 0,
+              steer: input?.steer ?? 0,
+              nitro: Boolean(input?.nitro),
+              handbrake: Boolean(input?.handbrake),
+              shiftUp: false,
+              shiftDown: false,
+              source: 'keyboard',
+              virtualWheelDeg: (input?.steer ?? 0) * 115
+            };
+        const n = Math.max(1, Math.min(900, Math.round(steps)));
         for (let i = 0; i < n; i++) {
+          if (useLiveInput && i > 0) {
+            ctrl = this.readControls(FIXED_DT);
+          }
           this.time += FIXED_DT;
           this.stepFixedPhysics(FIXED_DT, ctrl);
+          ctrl.shiftUp = false;
+          ctrl.shiftDown = false;
           if (i % 4 === 3) {
             this.tireMarks.update(FIXED_DT * 4);
             this.vfx.update(FIXED_DT * 4);
+            if (this.lastPhysOut) {
+              this.telemetryOverlay.update(this.lastPhysOut, ctrl);
+            }
           }
         }
         if (this.lastPhysOut) {
@@ -733,12 +863,134 @@ export class RaceEngine {
             out.isAirborne ? THREE.MathUtils.clamp(out.bodyPitch, -0.32, 0.32) : 0,
             0
           );
-          this.updateCamera(Math.min(0.25, n * FIXED_DT), true, out.speedMs);
+          this.playerRig.setBrakeHeat?.(out.brakeTemps);
+          this.playerRig.setExhaustState(
+            ctrl.throttle > 0.15 || out.justShiftedUp,
+            out.isNitro,
+            out.isBoosting,
+            out.isBraking,
+            this.time,
+            out.isReversing
+          );
+          const sunOffset = this.lighting.sunDir;
+          this.sun.position.copy(this.playerRig.root.position).addScaledVector(sunOffset, 115);
+          this.sun.target.position.copy(this.playerRig.root.position);
+          this.drivingLineMesh.update(this.track, out.s, out.speedMs);
+          this.telemetryOverlay.update(out, ctrl);
+          this.updateCamera(Math.min(0.25, n * FIXED_DT), false, out.speedMs);
+          this.atmosphere.update(this.camera.position, this.time);
+          this.updateRivalLabels();
+
+          let peakSlip = 0;
+          let onDirt = false;
+          let onWet = false;
+          let domSurf: SurfaceType = curFrame.surface;
+          for (let wIdx = 0; wIdx < 4; wIdx++) {
+            const w = out.wheels[wIdx];
+            peakSlip = Math.max(peakSlip, Math.abs(w.slipRatio), Math.abs(w.lateralSlip), w.markIntensity);
+            if (w.surface === 'dirt' || w.surface === 'gravel' || w.surface === 'sand') {
+              onDirt = true;
+              domSurf = w.surface;
+            }
+            if (w.surface === 'wet_asphalt') {
+              onWet = true;
+              domSurf = 'wet_asphalt';
+            }
+          }
+          this.audio.updateEngine(
+            out.speedKmh,
+            out.rpmNorm,
+            ctrl.throttle > 0.1,
+            out.isNitro || out.isBoosting,
+            true,
+            peakSlip,
+            onDirt,
+            {
+              chassisId: this.config.playerCar.chassis,
+              gearboxType: this.gearboxType,
+              gear: out.gear,
+              rpmActual: out.rpm,
+              engineLoad: ctrl.throttle,
+              turboBoost: out.turboBoost,
+              isWet: onWet,
+              inTunnel: this.inTunnel,
+              inCockpit: this.cameraMode === 'cockpit',
+              redlineLimiter: false,
+              throttleLevel: ctrl.throttle,
+              engineFamily: this.engineFamily,
+              surfaceType: domSurf,
+              onKerb: out.onKerb,
+              kerbIntensity: out.kerbIntensity,
+              brakeScrub: out.brakeScrub,
+              gravelIntensity: out.gravelIntensity
+            }
+          );
+
+          this.post.render();
+          this.lastTs = performance.now();
+          this.accumulator = 0;
+
+          this.config.onHUD({
+            mode: this.mode,
+            timeOfDay: this.timeOfDay,
+            phase: this.phase,
+            countdownNum: 0,
+            lightsLit: 6,
+            launchRpmNorm: this.launchRpmNorm,
+            launchInSweetSpot: this.launchInSweetSpot,
+            launchOverRev: this.launchOverRev,
+            launchResult: this.launchResult,
+            launchBannerActive: false,
+            speedKmh: Math.round(out.speedKmh),
+            gear: out.gear,
+            gearLabel: out.gearLabel,
+            rpm: Math.round(out.rpm),
+            rpmNorm: out.rpmNorm,
+            turboBoost: out.turboBoost,
+            nitroPct: (out.nitro / out.nitroCap) * 100,
+            absActive: out.absActive,
+            tcsActive: out.tcsActive,
+            escActive: out.escActive,
+            driftAngleDeg: Math.round(Math.abs(out.driftAngleDeg)),
+            inTunnel: this.inTunnel,
+            position: this.getCurrentPosition(),
+            totalRacers: this.rivals.length + 1,
+            distanceLeftM: Math.max(0, Math.round(this.finishS - out.s)),
+            progressPct: Math.max(0, Math.min(100, (out.s / this.finishS) * 100)),
+            elapsedMs: Math.round(this.time * 1000),
+            skillScore: this.skillScore,
+            skillMult: this.skillMult,
+            skillLabel: this.skillLabel,
+            skillActive: this.skillScore > 0 && this.skillTimer > 0,
+            totalSkillBanked: this.totalSkillBanked,
+            maxMultiplier: this.maxMultiplier,
+            isDrafting: this.drafting,
+            isDrifting: out.isDrifting,
+            isReversing: out.isReversing,
+            isAirborne: out.isAirborne,
+            isBoosting: out.isBoosting,
+            isLooping: curFrame.isLoop,
+            surface: curFrame.surface,
+            cameraMode: this.cameraMode,
+            handlingMode: this.handlingMode,
+            feelProfile: this.feelProfile,
+            virtualWheelDeg: ctrl.virtualWheelDeg,
+            activeTireMarks: this.tireMarks.getActiveCount(),
+            activeParticles: this.vfx.getActiveCount(),
+            worldEventBanner: this.worldEventBanner,
+            worldEventActive: this.worldEventTimer > 0 && this.worldEventBanner.length > 0,
+            driftZoneActive: this.driftZoneActive,
+            driftZoneScore: Math.round(this.driftZoneScore),
+            lastSpeedTrapKmh: this.lastSpeedTrapKmh,
+            perf: this.perfMon.getSnapshot(),
+            rivals: []
+          });
         }
       },
       getState: () => ({
         mode: this.mode,
         handlingMode: this.handlingMode,
+        feelProfile: this.feelProfile,
         timeOfDay: this.timeOfDay,
         visualStage: this.visualStage,
         isClosedLoop: this.track.isClosedLoop,
@@ -756,18 +1008,35 @@ export class RaceEngine {
         inTunnel: this.inTunnel,
         tireMarksCount: this.tireMarks.getActiveCount(),
         vfxParticlesCount: this.vfx.getActiveCount(),
+        input: { ...this.lastInputFrame },
         physics: this.lastPhysOut
           ? {
               s: Number(this.lastPhysOut.s.toFixed(2)),
               d: Number(this.lastPhysOut.d.toFixed(2)),
               h: Number(this.lastPhysOut.h.toFixed(2)),
               speedKmh: Math.round(this.lastPhysOut.speedKmh),
+              speedMs: Number(this.lastPhysOut.speedMs.toFixed(2)),
               gear: this.lastPhysOut.gearLabel,
               rpm: Math.round(this.lastPhysOut.rpm),
+              rpmNorm: Number(this.lastPhysOut.rpmNorm.toFixed(3)),
               turboBoost: Number(this.lastPhysOut.turboBoost.toFixed(2)),
-              driftAngleDeg: Number(this.lastPhysOut.driftAngleDeg.toFixed(1)),
+              feelProfile: this.lastPhysOut.feelProfile,
+              drivetrain: this.lastPhysOut.drivetrain,
+              steerInputRaw: Number(this.lastPhysOut.steerInputRaw.toFixed(3)),
+              frontWheelAngleDeg: Number(this.lastPhysOut.frontWheelAngleDeg.toFixed(2)),
+              maxSteerAngleDeg: Number(this.lastPhysOut.maxSteerAngleDeg.toFixed(2)),
+              yawRateDegS: Number(this.lastPhysOut.yawRateDegS.toFixed(2)),
+              longitudinalG: Number(this.lastPhysOut.longitudinalG.toFixed(3)),
+              lateralG: Number(this.lastPhysOut.lateralG.toFixed(3)),
+              driftAngleDeg: Number(this.lastPhysOut.driftAngleDeg.toFixed(2)),
               absActive: this.lastPhysOut.absActive,
               tcsActive: this.lastPhysOut.tcsActive,
+              escActive: this.lastPhysOut.escActive,
+              stabilityState: this.lastPhysOut.stabilityState,
+              tireGripUtilization: this.lastPhysOut.tireGripUtilization.map((u) => Number(u.toFixed(3))),
+              wheelNormalLoadsN: this.lastPhysOut.wheelNormalLoadsN.map((n) => Math.round(n)),
+              suspensionTravelMm: this.lastPhysOut.suspensionTravelMm.map((m) => Number(m.toFixed(1))),
+              driftQuality: this.lastPhysOut.driftQuality,
               brakeTemps: this.lastPhysOut.brakeTemps.map((t) => Number(t.toFixed(2))),
               steeringWheelAngle: Number(this.lastPhysOut.steeringWheelAngle.toFixed(3)),
               isDrifting: this.lastPhysOut.isDrifting,
@@ -785,6 +1054,7 @@ export class RaceEngine {
               bodyHeave: Number(this.lastPhysOut.bodyHeave.toFixed(4)),
               wheelCompressions: this.lastPhysOut.wheels.map((w) => Number(w.compression.toFixed(4))),
               wheelMarks: this.lastPhysOut.wheels.map((w) => Number(w.markIntensity.toFixed(2))),
+              wheelLocked: this.lastPhysOut.wheels.map((w) => w.isLocked),
               surfaces: this.lastPhysOut.wheels.map((w) => w.surface)
             }
           : null,
@@ -815,7 +1085,6 @@ export class RaceEngine {
       contactAO: this.quality.contactAO,
       detailLevel: 'low'
     });
-    // Mobile/WebGL shadow-pass optimization: rivals cast shadows via primary sculpted body & tires only
     rig.root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;
@@ -883,6 +1152,23 @@ export class RaceEngine {
 
   public setTouchControl(control: keyof RaceEngine['touchState'], active: boolean): void {
     this.touchState[control] = active;
+    this.inputMgr.setTouchButton(control, active);
+  }
+
+  public setVirtualWheelSteer(norm: number, active: boolean): void {
+    this.inputMgr.setVirtualWheelSteer(norm, active);
+  }
+
+  public setTiltAngleDeg(deg: number): void {
+    this.inputMgr.setTiltAngleDeg(deg);
+  }
+
+  public manualShift(dir: 1 | -1): void {
+    this.inputMgr.requestManualShift(dir);
+  }
+
+  public toggleDebugTelemetry(): boolean {
+    return this.telemetryOverlay.toggle();
   }
 
   public applyPeerTelemetry(tel: PeerTelemetry): void {
@@ -927,25 +1213,42 @@ export class RaceEngine {
     this.camBlendTimer = 0.24;
   }
 
+  public getFeelProfile(): DrivingFeelProfileId {
+    return this.feelProfile;
+  }
+
+  public setFeelProfile(profile: DrivingFeelProfileId, silent = false): DrivingFeelProfileId {
+    if (this.config.isOnline) {
+      this.triggerWorldBanner('⚖️ نمط المساعدة موحّد على SPORT في السباقات التنافسية أونلاين', 2.4);
+      return this.feelProfile;
+    }
+    this.feelProfile = profile;
+    this.handlingMode = profile === 'pro' ? 'pro_drift' : 'grip';
+    this.physics.setFeelProfile(profile);
+    if (!silent) {
+      const pDef = DRIVING_FEEL_PROFILES[profile];
+      this.triggerWorldBanner(`⚙️ نمط القيادة: ${pDef.nameAr} — ${pDef.descAr}`, 3.0);
+    }
+    return this.feelProfile;
+  }
+
+  public cycleFeelProfile(): DrivingFeelProfileId {
+    const order: DrivingFeelProfileId[] = ['comfort', 'sport', 'pro'];
+    const next = order[(order.indexOf(this.feelProfile) + 1) % order.length];
+    return this.setFeelProfile(next);
+  }
+
   public getHandlingMode(): HandlingMode {
     return this.handlingMode;
   }
 
   public setHandlingMode(mode: HandlingMode): void {
-    this.handlingMode = mode;
-    this.physics.setHandlingMode(mode);
-    this.triggerWorldBanner(
-      mode === 'pro_drift'
-        ? '🔥 وضع الدريفت الاحترافي (360° Donuts): اضغط Space + بنزين + توجيه للدوران الكامل!'
-        : '🏎️ وضع السباق والثبات الفائق (GRIP): أقصى تماسك في المنعطفات السريعة',
-      3.0
-    );
+    this.setFeelProfile(mode === 'pro_drift' ? 'pro' : 'sport');
   }
 
   public toggleHandlingMode(): HandlingMode {
-    const next: HandlingMode = this.handlingMode === 'pro_drift' ? 'grip' : 'pro_drift';
-    this.setHandlingMode(next);
-    return next;
+    this.cycleFeelProfile();
+    return this.handlingMode;
   }
 
   public recoverToRoad(): void {
@@ -970,23 +1273,38 @@ export class RaceEngine {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
       e.preventDefault();
     }
-    if (e.code === 'KeyC') {
-      this.toggleCamera();
-      return;
-    }
-    if (e.code === 'KeyR') {
-      this.recoverToRoad();
-      return;
-    }
-    if (e.code === 'KeyM') {
-      this.toggleHandlingMode();
-      return;
+    if (!e.repeat) {
+      if (e.code === 'KeyC') {
+        this.toggleCamera();
+        return;
+      }
+      if (e.code === 'KeyR') {
+        this.recoverToRoad();
+        return;
+      }
+      if (e.code === 'KeyM') {
+        this.cycleFeelProfile();
+        return;
+      }
+      if (e.code === 'KeyT') {
+        const on = this.toggleDebugTelemetry();
+        this.triggerWorldBanner(on ? '📊 تم إظهار لوحة Telemetry الهندسية الحية' : '📊 تم إخفاء لوحة Telemetry', 1.8);
+        return;
+      }
+      if (e.code === 'KeyL') {
+        const next = !this.drivingLineMesh.isEnabled();
+        this.drivingLineMesh.setEnabled(next);
+        this.triggerWorldBanner(next ? '🟢 تم تفعيل خط القيادة ومناطق الفرملة' : '⚪ تم إخفاء خط القيادة', 1.8);
+        return;
+      }
     }
     this.keys.add(e.code);
+    this.inputMgr.handleKeyDown(e.code, e.repeat);
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    this.inputMgr.handleKeyUp(e.code);
   };
 
   public onResize = () => {
@@ -1008,35 +1326,10 @@ export class RaceEngine {
     this.skillTimer = 3.2;
   }
 
-  private readControls() {
-    let throttle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
-    let brake = this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchState.brake ? 1 : 0;
-    let left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchState.left;
-    let right = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchState.right;
-    let nitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchState.nitro;
-    let handbrake = this.keys.has('Space') || this.touchState.drift;
-    let steer = (right ? 1 : 0) - (left ? 1 : 0);
-
-    const isTouch = window.matchMedia('(pointer: coarse)').matches;
-    if (isTouch && this.touchState.gas && brake === 0 && this.phase === 'racing') {
-      throttle = 1;
-    }
-
-    // Steering Wheel / Gamepad support (Logitech G29/G923, Xbox/PS controllers)
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const gp = pads.find((p) => p && p.connected);
-    if (gp) {
-      const ax = gp.axes[0] || 0;
-      if (Math.abs(ax) > 0.06) steer = THREE.MathUtils.clamp(ax, -1, 1);
-      if (gp.buttons[7]?.value > 0.08) throttle = Math.max(throttle, gp.buttons[7].value);
-      if (gp.buttons[6]?.value > 0.08) brake = Math.max(brake, gp.buttons[6].value);
-      if (gp.buttons[0]?.pressed) nitro = true;
-      if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) handbrake = true;
-    }
-
-    steer = THREE.MathUtils.clamp(steer * this.steerSensitivity, -1, 1);
-
-    return { throttle, brake, steer, nitro, handbrake };
+  private readControls(dt = FIXED_DT): UnifiedInputFrame {
+    const frame = this.inputMgr.sample(dt, this.phase === 'racing');
+    this.lastInputFrame = frame;
+    return frame;
   }
 
   private positionCarOnTrack(
@@ -1138,6 +1431,19 @@ export class RaceEngine {
       }
     }
 
+    // Manual paddle/key gear shift triggers (consumed cleanly once per press!)
+    if (canDrive && !this.stageCameraLock) {
+      if (ctrl.shiftUp) {
+        if (this.physics.shiftUp()) {
+          this.audio.playShiftPop(this.gearboxType, this.lastPhysOut?.rpmNorm ?? 0.8);
+        }
+      } else if (ctrl.shiftDown) {
+        if (this.physics.shiftDown()) {
+          this.audio.playDownshiftBlip(this.gearboxType, this.lastPhysOut?.rpmNorm ?? 0.6);
+        }
+      }
+    }
+
     // Step authoritative 120Hz vehicle physics (freeze pose if fixed stage camera locked)
     const driveInput = this.stageCameraLock
       ? { throttle: 0, brake: 1, steer: 0, handbrake: false, nitro: false }
@@ -1167,19 +1473,19 @@ export class RaceEngine {
     }
     this.raceProgressS += deltaS;
 
-    // Audio & event triggers
+    // Audio & event triggers (gearbox-synchronized shift acoustics!)
     if (out.justHitBoost) {
       this.audio.playBoost();
       this.addSkill('BOOST SURGE', 350, 0.2);
     }
     if (out.justShiftedUp) {
-      this.audio.playShiftPop();
+      this.audio.playShiftPop(this.gearboxType, out.rpmNorm);
       if (out.turboBoost > 0.45) {
         this.audio.playBlowOffValve(out.turboBoost);
       }
     }
     if (out.justShiftedDown) {
-      this.audio.playDownshiftBlip();
+      this.audio.playDownshiftBlip(this.gearboxType, out.rpmNorm);
     }
     if (out.justLiftedThrottle) {
       if (out.turboBoost > 0.35) this.audio.playBlowOffValve(out.turboBoost);
@@ -1201,7 +1507,9 @@ export class RaceEngine {
     // Track surface query & off-road clean-racing guard
     const curFrame = this.track.queryTrack(out.s, out.d);
     this.inTunnel = Boolean(curFrame.inTunnel);
-    const onDirtRoad = curFrame.surface === 'dirt' || out.wheels.some((w) => w.surface === 'dirt');
+    const isLooseSurface = (surf: SurfaceType) =>
+      surf === 'dirt' || surf === 'gravel' || surf === 'sand';
+    const onDirtRoad = isLooseSurface(curFrame.surface) || out.wheels.some((w) => isLooseSurface(w.surface));
 
     if (out.impactIntensity > 0.08 && !out.isAirborne) {
       this.shakeIntensity = Math.max(this.shakeIntensity, out.impactIntensity * 0.42);
@@ -1217,7 +1525,7 @@ export class RaceEngine {
       this.scratchSparkNorm.copy(curFrame.right).multiplyScalar(-out.impactSide);
       this.vfx.emitCollisionSparks(this.scratchSparkPos, this.scratchSparkNorm, out.impactIntensity);
     } else if (canDrive) {
-      // Only award Clean Racing while strictly ON paved asphalt (NOT off-road on dirt/gravel!)
+      // Only award Clean Racing while strictly ON paved asphalt (NOT off-road on dirt/gravel/sand!)
       if (onDirtRoad) {
         this.cleanTimer = 0;
       } else if (out.speedKmh > 65) {
@@ -1249,18 +1557,16 @@ export class RaceEngine {
         });
       }
 
-      // 2) Coastal Drift Zone (rewards real controlled angle + speed, not wild spinning/collisions!)
+      // 2) Coastal Drift Zone (uses physics driftQuality: smoothness, lineQuality, speed & angle — ZERO points for wild spins!)
       if (!this.driftZoneDone) {
         if (!this.driftZoneActive && out.s >= we.driftZoneStartS && out.s < we.driftZoneEndS) {
           this.driftZoneActive = true;
           this.driftZoneScore = 0;
-          this.triggerWorldBanner('🔥 دخلت منطقة الانزلاق! حافظ على زاوية دريفت نظيفة', 2.4);
+          this.triggerWorldBanner('🔥 دخلت منطقة الانزلاق! حافظ على زاوية دريفت نظيفة ومتوازنة', 2.4);
         }
         if (this.driftZoneActive) {
-          const absAngle = Math.abs(out.driftAngleDeg);
-          if (!onDirtRoad && out.speedKmh > 48 && absAngle > 8.5 && absAngle < 62 && out.impactIntensity < 0.08) {
-            const rate = (out.speedKmh * 0.65) * Math.min(2.2, absAngle / 14);
-            this.driftZoneScore += rate * fixedDt * 5.2;
+          if (!onDirtRoad && out.driftQuality.active && out.impactIntensity < 0.08) {
+            this.driftZoneScore += out.driftQuality.scoreRatePerSec * fixedDt;
           }
           if (out.s >= we.driftZoneEndS) {
             this.driftZoneActive = false;
@@ -1336,7 +1642,7 @@ export class RaceEngine {
       }
     }
 
-    // Skill Chain triggers
+    // Skill Chain triggers (drift rewards controlled quality only, never uncontrolled spins!)
     if (canDrive) {
       if (out.speedKmh > 250 && Math.random() < fixedDt * 1.2) {
         this.addSkill(out.speedKmh > 305 ? 'ULTIMATE SPEED' : 'AWESOME SPEED', out.speedKmh > 305 ? 500 : 250, 0.2);
@@ -1344,8 +1650,9 @@ export class RaceEngine {
       if (this.drafting && Math.random() < fixedDt * 1.6) {
         this.addSkill('GREAT DRAFTING', 200, 0.2);
       }
-      if (out.isDrifting && out.speedKmh > 65 && Math.abs(out.driftAngleDeg) > 10 && Math.random() < fixedDt * 2.1) {
-        this.addSkill('DRIFT KING', 280, 0.25);
+      if (out.driftQuality.active && out.driftQuality.smoothness > 0.35 && Math.random() < fixedDt * 2.1) {
+        const pts = Math.round(180 + out.driftQuality.scoreRatePerSec * 0.42);
+        this.addSkill('CONTROLLED DRIFT', pts, 0.25);
       }
       if (this.cleanTimer > 7.5 && !onDirtRoad) {
         this.cleanTimer = 0;
@@ -1387,7 +1694,6 @@ export class RaceEngine {
             if (r.personality === 'defensive') {
               r.laneTarget = THREE.MathUtils.clamp(out.d * 0.45, -4.5, 4.5);
             } else if (r.personality === 'aggressive' && Math.abs(r.s - out.s) < 28) {
-              // Actively seek clear overtaking lane away from player
               r.laneTarget = out.d > 0 ? -4.2 : 4.2;
             } else {
               r.laneTarget = (Math.random() - 0.5) * 9.0;
@@ -1536,7 +1842,6 @@ export class RaceEngine {
   }
 
   private updateCamera(dt: number, instant = false, speedMs = 0): void {
-    // Deterministic Fixed Stage Overlook Camera (for 100% same-camera visual approval shots!)
     if (this.stageCameraLock) {
       this.camera.position.copy(this.stageCameraLock.pos);
       this.camera.up.set(0, 1, 0);
@@ -1553,12 +1858,10 @@ export class RaceEngine {
     const isAirborne = this.lastPhysOut?.isAirborne ?? false;
     const isBoosting = this.lastPhysOut?.isBoosting ?? false;
 
-    // Extract actual car world basis vectors (crucial so cockpit/hood & chase align with true car heading!)
     this.scratchCarRight.set(1, 0, 0).applyQuaternion(carQuat).normalize();
     this.scratchCarUp.set(0, 1, 0).applyQuaternion(carQuat).normalize();
     this.scratchCarFwd.set(0, 0, -1).applyQuaternion(carQuat).normalize();
 
-    // 1) Cinematic Grid Flyover during first 1.5s of countdown!
     if (this.phase === 'countdown' && !this.reduceMotion) {
       const elapsedMs = Date.now() - this.countdownStartedAtMs;
       const flyT = THREE.MathUtils.clamp(elapsedMs / 1650, 0, 1);
@@ -1587,7 +1890,6 @@ export class RaceEngine {
       }
     }
 
-    // 2) Cinematic Finish Line Slow-Mo Orbit!
     if (this.phase === 'finished') {
       const ang = this.time * 0.95;
       this.camDesiredPos
@@ -1604,7 +1906,6 @@ export class RaceEngine {
       return;
     }
 
-    // 3) Live Driving Cameras (Cockpit / Hood strictly car-aligned; Chase/Close drift-aware & anti-occluded!)
     let distBack = 0;
     if (this.cameraMode === 'cockpit') {
       this.scratchCamOffset.set(-0.26, 0.98, 0.14).applyQuaternion(carQuat);
@@ -1623,15 +1924,11 @@ export class RaceEngine {
     } else {
       const isClose = this.cameraMode === 'close';
       const absDrift = Math.abs(this.lastPhysOut?.driftAngleDeg ?? 0);
-      const isSpinningDonut = absDrift > 52 && this.handlingMode === 'pro_drift';
+      const isSpinningDonut = absDrift > 52;
       const boostPull = (this.lastPhysOut?.isNitro ? 1.05 : isBoosting ? 0.8 : 0) + (isSpinningDonut ? 1.45 : 0);
       distBack = (isClose ? 5.9 : 8.2) + Math.min(isClose ? 1.4 : 2.3, speedMs * 0.02) + boostPull;
       const lift = (isClose ? 1.98 : 2.85) + (isAirborne ? 0.4 : 0) + (isSpinningDonut ? 0.45 : 0);
 
-      // Cinematic 360° Pro-Drift & Donut Chase Camera:
-      // Normal driving blends 56% road + 44% car heading for crisp corner visibility.
-      // During rapid 360° donuts, camHeadingDir slows its angular chase rate so you watch the car
-      // whip full 360° smoke rings smoothly in front of you instead of dizzy camera spin!
       const headingDot = this.scratchCarFwd.dot(smp.tangent);
       const turnBlend = THREE.MathUtils.clamp((0.68 - headingDot) / 0.55, 0, 1);
       const carW = THREE.MathUtils.lerp(0.44, 1.0, turnBlend);
@@ -1670,7 +1967,6 @@ export class RaceEngine {
         .addScaledVector(followDir, isSpinningDonut ? 6 : 18)
         .addScaledVector(smp.up, isClose ? 1.0 : 1.12);
 
-      // ANTI-OCCLUSION: Check track corridor & elevation AT THE CAMERA'S OWN ARC POSITION (wrapping cleanly on closed loops!)
       const alongDot = followDir.dot(smp.tangent);
       const rawCamS = s - distBack * alongDot;
       const camS = this.track.isClosedLoop ? rawCamS : Math.max(0, rawCamS);
@@ -1681,7 +1977,6 @@ export class RaceEngine {
       if (Math.abs(latDist) > maxCamLat) {
         this.camDesiredPos.addScaledVector(camSmp.right, Math.sign(latDist) * maxCamLat - latDist);
       }
-      // Strictly keep camera above road surface behind crests & below tunnel ceiling inside canyon galleries
       const upDist = offsetAtCam.dot(camSmp.up);
       const minUp = 1.45;
       const maxUp = camSmp.inTunnel ? 5.6 : 18.0;
@@ -1692,7 +1987,6 @@ export class RaceEngine {
       }
     }
 
-    // Smooth camera switch transition (0.24s) vs locked crisp Cockpit/Hood tracking
     const isInterior = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
     if (this.camBlendTimer > 0) {
       this.camBlendTimer = Math.max(0, this.camBlendTimer - dt);
@@ -1712,7 +2006,6 @@ export class RaceEngine {
       this.camSmoothLook.lerp(this.camDesiredLook, t);
     }
 
-    // Damped collision/landing camera shake (disabled when Reduce Motion is enabled!)
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.1);
     this.camera.position.copy(this.camSmoothPos);
     if (!this.reduceMotion && this.shakeIntensity > 0.01) {
@@ -1744,7 +2037,6 @@ export class RaceEngine {
       const x = (this.scratchWorldLabel.x * 0.5 + 0.5) * w;
       const y = (-this.scratchWorldLabel.y * 0.5 + 0.5) * h;
 
-      // Strict viewport culling — NEVER leave DOM labels lingering off-screen!
       if (
         this.scratchWorldLabel.z < -1 ||
         this.scratchWorldLabel.z > 1 ||
@@ -1763,24 +2055,26 @@ export class RaceEngine {
   }
 
   private loop = (ts: number) => {
-    if (this.disposed) return;
+    if (this.disposed || this.qaLoopPaused) return;
     this.rafId = requestAnimationFrame(this.loop);
 
     const rawDtMs = ts - this.lastTs;
     this.lastTs = ts;
-    // Allow up to 66ms per frame so slow machines stay real-time instead of sluggish slow-motion!
     const rawDtSec = Math.min(0.066, Math.max(0.001, rawDtMs / 1000));
     const timeScale = this.phase === 'finished' && this.finishSlowMoTimer > 0 ? 0.35 : 1.0;
     const simDt = rawDtSec * timeScale;
     this.time += simDt;
 
-    const ctrl = this.readControls();
+    const ctrl = this.readControls(rawDtSec);
 
     // 120Hz Fixed-Timestep Accumulator (deterministic physics regardless of monitor 30/60/120Hz!)
     this.accumulator += simDt;
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS_PER_FRAME) {
       this.stepFixedPhysics(FIXED_DT, ctrl);
+      // Edge-triggered manual shifts execute once on the first fixed physics step
+      ctrl.shiftUp = false;
+      ctrl.shiftDown = false;
       this.accumulator -= FIXED_DT;
       steps++;
     }
@@ -1788,7 +2082,6 @@ export class RaceEngine {
       this.accumulator = FIXED_DT * 0.5;
     }
 
-    // Smoothly interpolate visual car pose between previous & current physics step (wrapped seamlessly across closed loops & ±π yaw!)
     const alpha = THREE.MathUtils.clamp(this.accumulator / FIXED_DT, 0, 1);
     const out = this.lastPhysOut;
     if (out) {
@@ -1821,7 +2114,6 @@ export class RaceEngine {
         0
       );
 
-      // Update thermal glowing brake rotors, exhaust flames, and live animated cockpit!
       this.playerRig.setBrakeHeat?.(out.brakeTemps);
       this.playerRig.setCockpitTelemetry?.(
         out.steeringWheelAngle,
@@ -1839,28 +2131,37 @@ export class RaceEngine {
         out.isReversing
       );
 
-      // Place rival cars & update rival exhausts
       for (const r of this.rivals) {
         this.positionCarOnTrack(r.rig.root, r.s, r.d, r.h, r.yaw, r.pitch, r.roll);
         const closeEnough = Math.abs(r.s - visS) < 95;
         r.rig.setExhaustState(closeEnough && this.phase === 'racing', closeEnough && r.nitro, closeEnough && r.boost, false, this.time, false);
       }
 
-      // Track sun shadows smoothly along active TimeOfDay sun vector!
       const carWorld = this.playerRig.root.position;
       this.sun.position.copy(carWorld).addScaledVector(this.lighting.sunDir, 115);
       this.sun.target.position.copy(carWorld);
 
-      // Update multi-layer engine, tire rolling, kerb rumble, brake scrub, gravel/wet surface & cockpit audio
+      // Update optional 3D Dynamic Driving Line & Live Debug Telemetry Overlay
+      this.drivingLineMesh.update(this.track, visS, out.speedMs);
+      this.telemetryOverlay.update(out, ctrl);
+
+      // Update vehicle-specific 7-layer engine, transmission, tire rolling, kerb, brake scrub, gravel/sand/wet & cockpit audio
       let peakSlip = 0;
       let onDirt = false;
       let onWet = false;
+      let dominantSurface: SurfaceType = curFrame.surface;
       for (let i = 0; i < 4; i++) {
         const w = out.wheels[i];
         const slipMag = Math.max(Math.abs(w.slipRatio), Math.abs(w.lateralSlip), w.markIntensity);
         if (slipMag > peakSlip) peakSlip = slipMag;
-        if (w.surface === 'dirt') onDirt = true;
-        if (w.surface === 'wet_asphalt') onWet = true;
+        if (w.surface === 'dirt' || w.surface === 'gravel' || w.surface === 'sand') {
+          onDirt = true;
+          dominantSurface = w.surface;
+        }
+        if (w.surface === 'wet_asphalt') {
+          onWet = true;
+          dominantSurface = 'wet_asphalt';
+        }
       }
 
       this.audio.updateEngine(
@@ -1872,7 +2173,11 @@ export class RaceEngine {
         peakSlip,
         onDirt,
         {
+          chassisId: this.config.playerCar.chassis,
+          gearboxType: this.gearboxType,
           gear: out.gear,
+          rpmActual: out.rpm,
+          engineLoad: ctrl.throttle,
           turboBoost: out.turboBoost,
           isWet: onWet,
           inTunnel: this.inTunnel,
@@ -1880,6 +2185,7 @@ export class RaceEngine {
           redlineLimiter: this.phase === 'countdown' && this.launchOverRev,
           throttleLevel: ctrl.throttle,
           engineFamily: this.engineFamily,
+          surfaceType: dominantSurface,
           onKerb: out.onKerb,
           kerbIntensity: out.kerbIntensity,
           brakeScrub: out.brakeScrub,
@@ -1887,7 +2193,6 @@ export class RaceEngine {
         }
       );
 
-      // Online telemetry ~14Hz
       if (this.config.isOnline && this.config.onSendTelemetry && performance.now() - this.lastTelemetryAt > 70) {
         this.lastTelemetryAt = performance.now();
         this.config.onSendTelemetry({
@@ -1943,6 +2248,7 @@ export class RaceEngine {
         nitroPct: (o.nitro / o.nitroCap) * 100,
         absActive: o.absActive,
         tcsActive: o.tcsActive,
+        escActive: o.escActive,
         driftAngleDeg: Math.round(Math.abs(o.driftAngleDeg)),
         inTunnel: this.inTunnel,
         position: this.getCurrentPosition(),
@@ -1965,6 +2271,8 @@ export class RaceEngine {
         surface: curFrame.surface,
         cameraMode: this.cameraMode,
         handlingMode: this.handlingMode,
+        feelProfile: this.feelProfile,
+        virtualWheelDeg: this.lastInputFrame.virtualWheelDeg,
         activeTireMarks: this.tireMarks.getActiveCount(),
         activeParticles: this.vfx.getActiveCount(),
         worldEventBanner: this.worldEventBanner,
@@ -1991,6 +2299,9 @@ export class RaceEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('resize', this.onResize);
+    this.inputMgr.dispose();
+    this.telemetryOverlay.dispose();
+    this.drivingLineMesh.dispose(this.scene);
     this.audio.updateEngine(0, 0, false, false, false, 0, false);
 
     this.playerRig.dispose();

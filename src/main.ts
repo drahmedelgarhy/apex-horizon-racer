@@ -45,8 +45,15 @@ import {
   loadDriverSettings,
   recordWorldEventMilestone,
   saveDriverSettings,
-  type DriverSettings
+  type DriverSettings,
+  type MobileSteerMode
 } from './game/driverProfile';
+import {
+  DRIVING_FEEL_PROFILES,
+  getEngineAudioProfileForChassis,
+  getVehicleHandlingProfile,
+  type DrivingFeelProfileId
+} from './game/handlingProfiles';
 import type { TimeOfDay } from './game/pbrMaterials';
 import {
   detectDefaultQuality,
@@ -104,10 +111,18 @@ const SHOWCASE_PRESETS: Array<{ id: ShowcaseCameraPreset; labelAr: string }> = [
   { id: 'side', labelAr: 'الجانبي' }
 ];
 
+const FEEL_PROFILE_BADGE_AR: Record<DrivingFeelProfileId, string> = {
+  comfort: '🛡️ COMFORT (M)',
+  sport: '⚙️ SPORT (M)',
+  pro: '🔥 PRO (M)'
+};
+
 const SURFACE_LABELS: Record<string, string> = {
   asphalt: 'أسفلت جاف',
   wet_asphalt: 'أسفلت مبلل 💧',
-  dirt: 'تراب وحصى 🏜️',
+  gravel: 'حصى جبلي 🪨',
+  dirt: 'تراب جبلي 🏜️',
+  sand: 'رمال ساحلية 🏖️',
   orange_ramp: 'منحدر سرعة 🔥',
   skyway: 'جسر سماوي',
   gap: 'قفزة هوائية ✈️'
@@ -190,8 +205,26 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
     renderUI();
   },
   setChassis: (chassis: ChassisId) => {
-    switchShowcaseFleetCar(chassis, true);
-  }
+    const next = createPresetCarForChassis(chassis, state.activeCar);
+    state.activeCar = next;
+    state.draftCar = structuredClone(next);
+    showroom?.setCar(state.activeCar);
+    renderUI();
+  },
+  setSettings: (patch: Partial<DriverSettings>) => {
+    updateSettings((s) => {
+      Object.assign(s, patch);
+    });
+  },
+  startFreeRoam: (chassis?: ChassisId) => {
+    if (chassis) {
+      const next = createPresetCarForChassis(chassis, state.activeCar);
+      state.activeCar = next;
+      state.draftCar = structuredClone(next);
+    }
+    startFreeRoamDrive();
+  },
+  startRace: () => startQuickAIRace()
 };
 
 function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
@@ -843,6 +876,13 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (elAbs) elAbs.classList.toggle('active', hud.absActive);
   const elTcs = document.getElementById('hud-tcs');
   if (elTcs) elTcs.classList.toggle('active', hud.tcsActive);
+  const elEsc = document.getElementById('hud-esc');
+  if (elEsc) elEsc.classList.toggle('active', hud.escActive);
+
+  const elWheelRing = document.getElementById('touch-wheel-ring');
+  if (elWheelRing) {
+    elWheelRing.style.transform = `rotate(${hud.virtualWheelDeg.toFixed(1)}deg)`;
+  }
 
   const elSurf = document.getElementById('hud-surface');
   if (elSurf) {
@@ -856,11 +896,10 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (elCamBtn) {
     elCamBtn.textContent = `كاميرا: ${CAMERA_MODE_LABELS[hud.cameraMode]} (C)`;
   }
-  const elDriftBtn = document.getElementById('btn-drift-mode');
-  if (elDriftBtn) {
-    const isDrift = hud.handlingMode === 'pro_drift';
-    elDriftBtn.textContent = isDrift ? '🔥 دريفت 360° (M)' : '🏎️ ثبات سباق (M)';
-    elDriftBtn.classList.toggle('grip', !isDrift);
+  const elFeelBtn = document.getElementById('btn-drift-mode');
+  if (elFeelBtn) {
+    elFeelBtn.textContent = FEEL_PROFILE_BADGE_AR[hud.feelProfile] || '⚙️ SPORT (M)';
+    elFeelBtn.className = `btn btn-feel-mode ${hud.feelProfile} btn-sm`;
   }
   const elFps = document.getElementById('hud-fps');
   if (elFps) {
@@ -1133,7 +1172,26 @@ function renderDrawerContent(): string {
   }
 
   if (state.drawerTab === 'upgrades') {
+    const hp = getVehicleHandlingProfile(car.chassis);
+    const ap = getEngineAudioProfileForChassis(car.chassis);
+    const frontPct = Math.round(hp.frontWeightFrac * 100);
     return `
+      <div>
+        <div class="section-label">نمط استجابة القيادة (Physics Core موحّد — لا يغيّر السرعة أو القوة)</div>
+        ${renderFeelProfileSelectorHtml()}
+      </div>
+
+      <div class="upgrade-item" style="border-color:rgba(232,198,134,0.35); background:rgba(15,23,42,0.72);">
+        <div class="upgrade-top">
+          <strong>البصمة الميكانيكية والصوتية للسيارة</strong>
+          <span class="ltr" style="color:var(--lux-champagne); font-weight:700;">${hp.drivetrain} · ${hp.massKg} KG</span>
+        </div>
+        <div style="font-size:11px; color:#cbd5e1; line-height:1.55;">
+          <div>🔊 ${ap.labelAr} (<span class="ltr">${ap.idleRpm}–${ap.redlineRpm} RPM · ${hp.gearboxType.toUpperCase()}</span>)</div>
+          <div class="ltr" style="font-size:10.5px; color:var(--text-dim);">Weight F/R ${frontPct}/${100 - frontPct}% · Tires ${hp.frontTireWidthMm}/${hp.rearTireWidthMm}mm · Steering ${hp.steeringRatio}:1 · Diff ${hp.diffType}</div>
+        </div>
+      </div>
+
       <div class="section-label">تطوير الأداء — تصنيف سيارتك الحالي: <span class="ltr" style="color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</span></div>
       ${UPGRADE_DEFS.map((u) => {
         const lvl = car.upgrades[u.key];
@@ -1237,44 +1295,115 @@ function renderDrawerContent(): string {
     const s = state.settings;
     return `
       <div>
-        <div class="section-label">مساعدات القيادة والتحكم (Driving Assists)</div>
+        <div class="section-label">نمط إحساس القيادة (Simcade Driving Feel — Physics Core واحد)</div>
+        ${renderFeelProfileSelectorHtml()}
+      </div>
+
+      <div>
+        <div class="section-label">مساعدات القيادة والأنظمة الهندسية (Driving Assists)</div>
         <div style="display:flex; flex-direction:column; gap:7px;">
           <div class="setting-row">
-            <div><strong>مانع انغلاق الفرامل (ABS)</strong><div style="font-size:10px; color:var(--text-dim);">يمنع قفل العجلات أثناء الفرملة القوية</div></div>
+            <div><strong>مانع انغلاق الفرامل (ABS)</strong><div style="font-size:10px; color:var(--text-dim);">يمنع قفل العجلات ويحافظ على قدرة التوجيه أثناء الفرملة الطارئة</div></div>
             <button class="toggle-pill ${s.abs ? 'on' : ''}" id="toggle-abs">${s.abs ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
           </div>
           <div class="setting-row">
-            <div><strong>التحكم في الجر (TCS)</strong><div style="font-size:10px; color:var(--text-dim);">يقلل التفحيط الزائد عند الانطلاق والمنعطفات</div></div>
+            <div><strong>التحكم في الجر (TCS)</strong><div style="font-size:10px; color:var(--text-dim);">يضبط عزم العجلات تدريجياً عبر دائرة الاحتكاك دون قفل اصطناعي</div></div>
             <button class="toggle-pill ${s.tcs ? 'on' : ''}" id="toggle-tcs">${s.tcs ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
           </div>
-          <div class="setting-slider-row">
-            <div style="display:flex; justify-content:space-between;">
-              <strong>حساسية التوجيه (Steering Sensitivity)</strong>
-              <span class="ltr">${s.steerSensitivity.toFixed(2)}x</span>
-            </div>
-            <input id="slider-steer" type="range" min="0.6" max="1.5" step="0.05" value="${s.steerSensitivity}" />
+          <div class="setting-row">
+            <div><strong>الثبات الإلكتروني التدريجي (ESC)</strong><div style="font-size:10px; color:var(--text-dim);">فرملة تفاضلية للعجلة الأمامية الخارجية عند تجاوز حدود الانحراف</div></div>
+            <button class="toggle-pill ${s.esc ? 'on' : ''}" id="toggle-esc">${s.esc ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>مساندة محاذاة الكاستر (Steering Assist)</strong><div style="font-size:10px; color:var(--text-dim);">يساعد العجلات الأمامية على المحاذاة الطبيعية عند التصحيح العكسي</div></div>
+            <button class="toggle-pill ${s.steerAssist ? 'on' : ''}" id="toggle-steer-assist">${s.steerAssist ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>ناقل الحركة (Auto / Manual Q·E)</strong><div style="font-size:10px; color:var(--text-dim);">تبديل تلقائي ذكي أو يدوي عبر Q / E وأزرار اللمس</div></div>
+            <button class="toggle-pill ${s.autoTransmission ? 'on' : ''}" id="toggle-auto-trans">${s.autoTransmission ? 'أوتوماتيك AUTO' : 'يدوي MANUAL'}</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>خط المسار والفرملة الديناميكي (Driving Line · L)</strong><div style="font-size:10px; color:var(--text-dim);">يعرض نقاط التسارع (أخضر) والفرملة الفيزيائية (أحمر) على الطريق</div></div>
+            <button class="toggle-pill ${s.drivingLine ? 'on' : ''}" id="toggle-driving-line">${s.drivingLine ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>لوحة القياسات الهندسية الحية (Debug Telemetry · T)</strong><div style="font-size:10px; color:var(--text-dim);">تعرض زاوية العجلات، Yaw Rate، الانزلاق، الحمل، ورسوم Oscilloscope</div></div>
+            <button class="toggle-pill ${s.debugTelemetry ? 'on' : ''}" id="toggle-telemetry">${s.debugTelemetry ? 'ظاهر ON' : 'مخفي OFF'}</button>
           </div>
         </div>
       </div>
 
       <div>
-        <div class="section-label">إعدادات الصوت المستقلة (Audio Mixer)</div>
+        <div class="section-label">نظام الإدخال ومعايرة التحكم (Mobile & PC / Controller Input)</div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          <div class="setting-row">
+            <span>نمط توجيه الموبايل</span>
+            <div class="quality-seg">
+              <button class="seg-btn ${s.mobileSteerMode === 'buttons' ? 'active' : ''}" data-mobile-steer="buttons">أزرار</button>
+              <button class="seg-btn ${s.mobileSteerMode === 'wheel' ? 'active' : ''}" data-mobile-steer="wheel">دركسيون</button>
+              <button class="seg-btn ${s.mobileSteerMode === 'tilt' ? 'active' : ''}" data-mobile-steer="tilt">إمالة</button>
+            </div>
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;">
+              <strong>حساسية التوجيه (Steering Sensitivity)</strong>
+              <span class="ltr" id="val-steer-sens">${s.steerSensitivity.toFixed(2)}x</span>
+            </div>
+            <input id="slider-steer" type="range" min="0.6" max="1.5" step="0.05" value="${s.steerSensitivity}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;">
+              <strong>سرعة استجابة العجلات (Steering Response)</strong>
+              <span class="ltr" id="val-steer-resp">${s.steerResponse.toFixed(2)}x</span>
+            </div>
+            <input id="slider-steer-response" type="range" min="0.6" max="1.5" step="0.05" value="${s.steerResponse}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;">
+              <strong>المنطقة الميتة للذراع/الدركسيون (Controller Deadzone)</strong>
+              <span class="ltr" id="val-ctrl-dz">${Math.round(s.controllerDeadzone * 100)}%</span>
+            </div>
+            <input id="slider-deadzone" type="range" min="0.02" max="0.25" step="0.01" value="${s.controllerDeadzone}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;">
+              <strong>حساسية البنزين والفرملة (Throttle / Brake)</strong>
+              <span class="ltr" id="val-pedal-sens">${s.throttleSensitivity.toFixed(2)}x / ${s.brakeSensitivity.toFixed(2)}x</span>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+              <input id="slider-throttle" type="range" min="0.6" max="1.5" step="0.05" value="${s.throttleSensitivity}" aria-label="Throttle Sensitivity" />
+              <input id="slider-brake" type="range" min="0.6" max="1.5" step="0.05" value="${s.brakeSensitivity}" aria-label="Brake Sensitivity" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">مازج الصوت المستقل لـ 6 قنوات (6-Bus Audio Mixer)</div>
         <div style="display:flex; flex-direction:column; gap:7px;">
           <div class="setting-slider-row">
-            <div style="display:flex; justify-content:space-between;"><span>الصوت الرئيسي (Master)</span><span class="ltr">${Math.round(s.volumes.master * 100)}%</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>الصوت الرئيسي (Master)</span><span class="ltr" data-vol-label="master">${Math.round(s.volumes.master * 100)}%</span></div>
             <input data-vol="master" type="range" min="0" max="1" step="0.05" value="${s.volumes.master}" />
           </div>
           <div class="setting-slider-row">
-            <div style="display:flex; justify-content:space-between;"><span>صوت المحرك والعادم (Engine)</span><span class="ltr">${Math.round(s.volumes.engine * 100)}%</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>المحرك والعادم والتيربو (Engine)</span><span class="ltr" data-vol-label="engine">${Math.round(s.volumes.engine * 100)}%</span></div>
             <input data-vol="engine" type="range" min="0" max="1" step="0.05" value="${s.volumes.engine}" />
           </div>
           <div class="setting-slider-row">
-            <div style="display:flex; justify-content:space-between;"><span>احتكاك الإطارات والسطح (Tires)</span><span class="ltr">${Math.round(s.volumes.tires * 100)}%</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>ناقل الحركة وتروس التعشيق (Transmission)</span><span class="ltr" data-vol-label="transmission">${Math.round(s.volumes.transmission * 100)}%</span></div>
+            <input data-vol="transmission" type="range" min="0" max="1" step="0.05" value="${s.volumes.transmission}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;"><span>احتكاك الإطارات والأسطح (Tires)</span><span class="ltr" data-vol-label="tires">${Math.round(s.volumes.tires * 100)}%</span></div>
             <input data-vol="tires" type="range" min="0" max="1" step="0.05" value="${s.volumes.tires}" />
           </div>
           <div class="setting-slider-row">
-            <div style="display:flex; justify-content:space-between;"><span>البيئة والرياح والصدى (Environment)</span><span class="ltr">${Math.round(s.volumes.environment * 100)}%</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>البيئة والرياح والنفق (Environment)</span><span class="ltr" data-vol-label="environment">${Math.round(s.volumes.environment * 100)}%</span></div>
             <input data-vol="environment" type="range" min="0" max="1" step="0.05" value="${s.volumes.environment}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;"><span>أصوات الواجهة والعد التنازلي (UI)</span><span class="ltr" data-vol-label="ui">${Math.round(s.volumes.ui * 100)}%</span></div>
+            <input data-vol="ui" type="range" min="0" max="1" step="0.05" value="${s.volumes.ui}" />
           </div>
         </div>
       </div>
@@ -1321,12 +1450,39 @@ function renderDrawerContent(): string {
   `;
 }
 
+function renderFeelProfileSelectorHtml(): string {
+  const order: DrivingFeelProfileId[] = ['comfort', 'sport', 'pro'];
+  const icons: Record<DrivingFeelProfileId, string> = {
+    comfort: '🛡️',
+    sport: '⚙️',
+    pro: '🔥'
+  };
+  return `
+    <div class="feel-profile-grid">
+      ${order
+        .map((id) => {
+          const p = DRIVING_FEEL_PROFILES[id];
+          const active = state.settings.feelProfile === id;
+          return `
+            <button type="button" class="feel-profile-card ${id} ${active ? 'active' : ''}" data-feel-profile="${id}">
+              <strong>${icons[id]} ${p.nameEn}</strong>
+              <small>${id === 'sport' ? 'موصى به — توازن مثالي وثبات ودريفت متوقع' : id === 'comfort' ? 'للمبتدئين — ثبات وتسامح توجيه أعلى' : 'للمحترفين — تحكم مباشر وحرية انزلاق قصوى'}</small>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
 function renderUI(): void {
   const stats = computeCarStats(state.screen === 'hub' && state.drawerOpen ? state.draftCar : state.activeCar);
   const trackDef = getTrackDef(state.selectedTrack);
 
   if (state.screen === 'racing') {
     const isFreeRoam = state.driveMode === 'freeroam';
+    const steerMode = state.settings.mobileSteerMode;
+    const feelId = state.settings.feelProfile;
     uiLayer.innerHTML = `
       <div class="topbar">
         <div class="brand">
@@ -1340,7 +1496,8 @@ function renderUI(): void {
           <span id="hud-fps" class="pill ltr" style="font-size:11px; color:#93c5fd;">60 FPS</span>
           ${renderTimeOfDaySwitcher()}
           ${renderQualitySwitcher()}
-          <button id="btn-drift-mode" class="btn btn-drift-mode btn-sm" title="تبديل بين دريفت 360° احترافي وثبات السباق (M)">🔥 دريفت 360° (M)</button>
+          <button id="btn-drift-mode" class="btn btn-feel-mode ${feelId} btn-sm" title="تبديل نمط استجابة القيادة Comfort / Sport / Pro (M)">${FEEL_PROFILE_BADGE_AR[feelId]}</button>
+          <button id="btn-telemetry-hud" class="btn btn-ghost btn-sm" title="إظهار أو إخفاء لوحة القياسات الهندسية الحية (T)">📊 القياسات (T)</button>
           <button id="btn-recover" class="btn btn-recover btn-sm" title="إعادة السيارة فوراً لمنتصف الطريق (R)">↩ للطريق (R)</button>
           <button id="btn-cam" class="btn btn-ghost btn-sm">كاميرا: خلفية (C)</button>
           <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇 صامت' : '🔊 صوت'}</button>
@@ -1386,7 +1543,7 @@ function renderUI(): void {
 
         <div id="hud-launch-banner" class="launch-banner" style="opacity:0;">🚀 انطلاقة مثالية!</div>
 
-        <div class="hud-controls-hint">W/↑ بنزين · S/↓ فرامل ورجوع · A/D توجيه · Space+W+A/D دريفت 360° · R إعادة للطريق · M نمط القيادة · Shift نيترو · C كاميرا</div>
+        <div class="hud-controls-hint">W/↑ بنزين · S/↓ فرامل · A/D توجيه · Space جلنط/دريفت · Q/E غيار يدوي · M نمط القيادة · T القياسات · L خط المسار · R للطريق · C كاميرا</div>
 
         <div class="hud-progress-track">
           <div id="hud-prog" class="hud-progress-fill" style="width:0%;"></div>
@@ -1403,19 +1560,43 @@ function renderUI(): void {
           <div class="assist-row">
             <span id="hud-abs" class="assist-pill">ABS</span>
             <span id="hud-tcs" class="assist-pill">TCS</span>
+            <span id="hud-esc" class="assist-pill">ESC</span>
           </div>
         </div>
       </div>
 
       <div class="touch-controls">
         <div class="touch-group">
-          <button class="touch-btn" data-touch="right">→</button>
-          <button class="touch-btn" data-touch="left">←</button>
+          ${
+            steerMode === 'wheel'
+              ? `
+            <div id="touch-wheel-pad" class="touch-wheel-pad" aria-label="دركسيون لمس افتراضي">
+              <svg id="touch-wheel-ring" class="touch-wheel-ring" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="42" fill="none" stroke="rgba(232,198,134,0.88)" stroke-width="8"/>
+                <line x1="50" y1="8" x2="50" y2="22" stroke="#f97316" stroke-width="5" stroke-linecap="round"/>
+                <path d="M12 50 L38 50 M62 50 L88 50 M50 62 L50 90" stroke="rgba(226,232,240,0.85)" stroke-width="6" stroke-linecap="round"/>
+                <circle cx="50" cy="50" r="12" fill="rgba(15,23,42,0.95)" stroke="rgba(232,198,134,0.85)" stroke-width="3"/>
+              </svg>
+            </div>
+          `
+              : steerMode === 'tilt'
+              ? `<div class="touch-tilt-badge">📱 توجيه بالإمالة فعّال</div>`
+              : `
+            <button class="touch-btn" data-touch="left">←</button>
+            <button class="touch-btn" data-touch="right">→</button>
+          `
+          }
         </div>
         <div class="touch-group">
-          <button class="touch-btn" data-touch="brake">B/R</button>
-          <button class="touch-btn drift" data-touch="drift">DRIFT</button>
+          ${
+            !state.settings.autoTransmission
+              ? `<button class="touch-btn" data-shift="-1">G-</button><button class="touch-btn" data-shift="1">G+</button>`
+              : ''
+          }
+          <button class="touch-btn" data-touch="brake">BRAKE</button>
+          <button class="touch-btn drift" data-touch="drift">HB</button>
           <button class="touch-btn nitro" data-touch="nitro">N2O</button>
+          <button class="touch-btn gas" data-touch="gas">GAS</button>
         </div>
       </div>
 
@@ -1480,13 +1661,14 @@ function renderUI(): void {
   showroom?.setDrawerOffset(state.drawerOpen);
   const driverSnap = computeDriverSnapshot(state.profile);
   const activeChassisDef = getChassisDef(state.activeCar.chassis);
+  const activeAudioDef = getEngineAudioProfileForChassis(state.activeCar.chassis);
   uiLayer.innerHTML = `
     <div class="topbar">
       <div class="brand">
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub">الفخامة المستقبلية • 14 ماركة فاخرة • دريفت 360°</div>
+          <div class="brand-sub">Simcade Balanced Physics • 14 ماركة وبصمة صوتية مستقلة</div>
         </div>
       </div>
 
@@ -1513,9 +1695,9 @@ function renderUI(): void {
         <div class="car-card-floating">
           <div class="car-title-row">
             <div>
-              <div class="ltr" style="font-size:10px; font-weight:700; letter-spacing:1.1px; color:var(--lux-champagne);">${activeChassisDef.brand} · ${activeChassisDef.drivetrain}</div>
+              <div class="ltr" style="font-size:10px; font-weight:700; letter-spacing:1.1px; color:var(--lux-champagne);">${activeChassisDef.brand} · ${activeChassisDef.drivetrain} · ${state.settings.feelProfile.toUpperCase()}</div>
               <strong style="font-size:15px;">${state.activeCar.name}</strong>
-              <div style="font-size:10px; color:var(--text-dim);">${activeChassisDef.categoryAr} · ${driverSnap.license.badge} · اسحب للتدوير</div>
+              <div style="font-size:10px; color:var(--text-dim);">${activeChassisDef.categoryAr} · 🔊 ${activeAudioDef.labelAr}</div>
             </div>
             <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
           </div>
@@ -1648,6 +1830,9 @@ function renderUI(): void {
         <div class="modal-card">
           <h3>🌐 جاري البحث عن لاعبين في فئتك (<span class="ltr" style="color:${getTierColor(state.lobbyTier as CarBuild['tier'])}">${state.lobbyTier} ${state.lobbyAvgPi}</span>)</h3>
           <div style="font-size:12px; color:var(--text-dim);">نجمع اللاعبين أصحاب التصنيف المتقارب (±95 PI)، وسيتم إكمال المقاعد المتبقية تلقائياً بسيارات AI متكافئة.</div>
+          <div style="font-size:11px; color:#fde68a; background:rgba(232,198,134,0.12); border:1px solid rgba(232,198,134,0.35); padding:6px 10px; border-radius:9px;">
+            ⚖️ قواعد تنافسية موحّدة: نمط الاستجابة <strong>SPORT</strong> ومساعدات الثبات القياسية (ABS / TCS / ESC) مفعّلة لجميع المتسابقين لضمان العدالة.
+          </div>
           <div style="display:flex; flex-direction:column; gap:6px;">
             ${state.lobbyPlayers
               .map(
@@ -1699,14 +1884,22 @@ function bindRaceEvents(): void {
   bindQualityButtons();
   document.getElementById('btn-exit-race')?.addEventListener('click', exitRaceToHub);
   document.getElementById('btn-drift-mode')?.addEventListener('click', () => {
-    const mode = raceEngine?.toggleHandlingMode();
-    if (mode) {
+    const nextFeel = raceEngine?.cycleFeelProfile();
+    if (nextFeel) {
+      state.settings.feelProfile = nextFeel;
+      saveDriverSettings(state.settings);
       const btn = document.getElementById('btn-drift-mode');
       if (btn) {
-        const isDrift = mode === 'pro_drift';
-        btn.textContent = isDrift ? '🔥 دريفت 360° (M)' : '🏎️ ثبات سباق (M)';
-        btn.classList.toggle('grip', !isDrift);
+        btn.textContent = FEEL_PROFILE_BADGE_AR[nextFeel];
+        btn.className = `btn btn-feel-mode ${nextFeel} btn-sm`;
       }
+    }
+  });
+  document.getElementById('btn-telemetry-hud')?.addEventListener('click', () => {
+    const vis = raceEngine?.toggleDebugTelemetry();
+    if (typeof vis === 'boolean') {
+      state.settings.debugTelemetry = vis;
+      saveDriverSettings(state.settings);
     }
   });
   document.getElementById('btn-recover')?.addEventListener('click', () => {
@@ -1730,14 +1923,61 @@ function bindRaceEvents(): void {
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
-    const key = btn.dataset.touch as 'left' | 'right' | 'brake' | 'nitro' | 'drift';
+    const key = btn.dataset.touch as 'left' | 'right' | 'gas' | 'brake' | 'nitro' | 'drift';
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       raceEngine?.setTouchControl(key, true);
     });
     btn.addEventListener('pointerup', () => raceEngine?.setTouchControl(key, false));
     btn.addEventListener('pointerleave', () => raceEngine?.setTouchControl(key, false));
+    btn.addEventListener('pointercancel', () => raceEngine?.setTouchControl(key, false));
   });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-shift]').forEach((btn) => {
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const dir = Number(btn.dataset.shift) >= 0 ? 1 : -1;
+      raceEngine?.manualShift(dir);
+    });
+  });
+
+  const wheelPad = document.getElementById('touch-wheel-pad');
+  if (wheelPad) {
+    let draggingPointerId: number | null = null;
+    const updateWheelFromEvent = (e: PointerEvent) => {
+      const rect = wheelPad.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const halfSpan = Math.max(24, rect.width * 0.44);
+      const norm = Math.max(-1, Math.min(1, (e.clientX - cx) / halfSpan));
+      raceEngine?.setVirtualWheelSteer(norm, true);
+      const ring = document.getElementById('touch-wheel-ring');
+      if (ring) {
+        ring.style.transform = `rotate(${(norm * 135).toFixed(1)}deg)`;
+      }
+    };
+    wheelPad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      draggingPointerId = e.pointerId;
+      try {
+        wheelPad.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events without active hardware pointerId still drag cleanly
+      }
+      updateWheelFromEvent(e);
+    });
+    wheelPad.addEventListener('pointermove', (e) => {
+      if (draggingPointerId === null || e.pointerId !== draggingPointerId) return;
+      updateWheelFromEvent(e);
+    });
+    const releaseWheel = (e: PointerEvent) => {
+      if (draggingPointerId !== null && e.pointerId === draggingPointerId) {
+        draggingPointerId = null;
+        raceEngine?.setVirtualWheelSteer(0, false);
+      }
+    };
+    wheelPad.addEventListener('pointerup', releaseWheel);
+    wheelPad.addEventListener('pointercancel', releaseWheel);
+  }
 }
 
 function bindHubEvents(): void {
@@ -1774,6 +2014,26 @@ function bindHubEvents(): void {
   document.getElementById('btn-play-ai')?.addEventListener('click', startQuickAIRace);
   document.getElementById('btn-play-freeroam')?.addEventListener('click', startFreeRoamDrive);
   document.getElementById('btn-play-online')?.addEventListener('click', () => void startOnlineMatchmaking());
+
+  document.querySelectorAll<HTMLElement>('[data-feel-profile]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.feelProfile as DrivingFeelProfileId;
+      updateSettings((s) => {
+        s.feelProfile = id;
+      });
+      showToast(`⚙️ نمط القيادة: ${DRIVING_FEEL_PROFILES[id].nameAr}`);
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-mobile-steer]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const mode = el.dataset.mobileSteer as MobileSteerMode;
+      updateSettings((s) => {
+        s.mobileSteerMode = mode;
+      });
+    });
+  });
+
   document.getElementById('toggle-abs')?.addEventListener('click', () => {
     updateSettings((s) => {
       s.abs = !s.abs;
@@ -1784,23 +2044,93 @@ function bindHubEvents(): void {
       s.tcs = !s.tcs;
     });
   });
+  document.getElementById('toggle-esc')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.esc = !s.esc;
+    });
+  });
+  document.getElementById('toggle-steer-assist')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.steerAssist = !s.steerAssist;
+    });
+  });
+  document.getElementById('toggle-auto-trans')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.autoTransmission = !s.autoTransmission;
+    });
+  });
+  document.getElementById('toggle-driving-line')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.drivingLine = !s.drivingLine;
+    });
+  });
+  document.getElementById('toggle-telemetry')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.debugTelemetry = !s.debugTelemetry;
+    });
+  });
   document.getElementById('toggle-reduce-motion')?.addEventListener('click', () => {
     updateSettings((s) => {
       s.reduceMotion = !s.reduceMotion;
     });
   });
+
+  const syncSettingsWithoutRedraw = () => {
+    saveDriverSettings(state.settings);
+    audio.setVolumes(state.settings.volumes);
+    raceEngine?.setDriverSettings(state.settings);
+  };
+
   const steerSlider = document.getElementById('slider-steer') as HTMLInputElement | null;
   steerSlider?.addEventListener('input', () => {
-    updateSettings((s) => {
-      s.steerSensitivity = Number(steerSlider.value) || 1.0;
-    });
+    state.settings.steerSensitivity = Number(steerSlider.value) || 1.0;
+    const lbl = document.getElementById('val-steer-sens');
+    if (lbl) lbl.textContent = `${state.settings.steerSensitivity.toFixed(2)}x`;
+    syncSettingsWithoutRedraw();
   });
+
+  const respSlider = document.getElementById('slider-steer-response') as HTMLInputElement | null;
+  respSlider?.addEventListener('input', () => {
+    state.settings.steerResponse = Number(respSlider.value) || 1.0;
+    const lbl = document.getElementById('val-steer-resp');
+    if (lbl) lbl.textContent = `${state.settings.steerResponse.toFixed(2)}x`;
+    syncSettingsWithoutRedraw();
+  });
+
+  const dzSlider = document.getElementById('slider-deadzone') as HTMLInputElement | null;
+  dzSlider?.addEventListener('input', () => {
+    state.settings.controllerDeadzone = Number(dzSlider.value) || 0.07;
+    const lbl = document.getElementById('val-ctrl-dz');
+    if (lbl) lbl.textContent = `${Math.round(state.settings.controllerDeadzone * 100)}%`;
+    syncSettingsWithoutRedraw();
+  });
+
+  const throtSlider = document.getElementById('slider-throttle') as HTMLInputElement | null;
+  const brkSlider = document.getElementById('slider-brake') as HTMLInputElement | null;
+  const updatePedalLabel = () => {
+    const lbl = document.getElementById('val-pedal-sens');
+    if (lbl) {
+      lbl.textContent = `${state.settings.throttleSensitivity.toFixed(2)}x / ${state.settings.brakeSensitivity.toFixed(2)}x`;
+    }
+  };
+  throtSlider?.addEventListener('input', () => {
+    state.settings.throttleSensitivity = Number(throtSlider.value) || 1.0;
+    updatePedalLabel();
+    syncSettingsWithoutRedraw();
+  });
+  brkSlider?.addEventListener('input', () => {
+    state.settings.brakeSensitivity = Number(brkSlider.value) || 1.0;
+    updatePedalLabel();
+    syncSettingsWithoutRedraw();
+  });
+
   document.querySelectorAll<HTMLInputElement>('[data-vol]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const bus = inp.dataset.vol as keyof DriverSettings['volumes'];
-      updateSettings((s) => {
-        s.volumes[bus] = Number(inp.value);
-      });
+      state.settings.volumes[bus] = Number(inp.value);
+      const lbl = document.querySelector<HTMLElement>(`[data-vol-label="${bus}"]`);
+      if (lbl) lbl.textContent = `${Math.round(state.settings.volumes[bus] * 100)}%`;
+      syncSettingsWithoutRedraw();
     });
   });
   document.getElementById('btn-close-drawer')?.addEventListener('click', () => {

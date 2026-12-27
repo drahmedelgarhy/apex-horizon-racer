@@ -8,19 +8,36 @@
  */
 import type { DriverProfile } from '../services/firestoreService';
 
+import type { DrivingFeelProfileId } from './handlingProfiles';
+
 export type DriverTimeOfDay = 'sunrise' | 'day' | 'sunset';
+export type MobileSteerMode = 'buttons' | 'wheel' | 'tilt';
 
 export interface AudioVolumes {
-  master: number;      // 0..1
-  engine: number;      // 0..1
-  tires: number;       // 0..1
-  environment: number; // 0..1
+  master: number;       // 0..1
+  engine: number;       // 0..1
+  transmission: number; // 0..1
+  tires: number;        // 0..1
+  environment: number;  // 0..1
+  ui: number;           // 0..1
 }
 
 export interface DriverSettings {
+  feelProfile: DrivingFeelProfileId; // 'comfort' | 'sport' (default) | 'pro'
   abs: boolean;
   tcs: boolean;
-  steerSensitivity: number; // 0.6..1.5
+  esc: boolean;
+  steerAssist: boolean;
+  autoTransmission: boolean;
+  drivingLine: boolean;
+  debugTelemetry: boolean;
+  mobileSteerMode: MobileSteerMode;
+  steerSensitivity: number;    // 0.6..1.5
+  steerDeadzone: number;       // 0.0..0.20
+  steerResponse: number;       // 0.6..1.5
+  throttleSensitivity: number; // 0.6..1.5
+  brakeSensitivity: number;    // 0.6..1.5
+  controllerDeadzone: number;  // 0.02..0.25
   timeOfDay: DriverTimeOfDay;
   reduceMotion: boolean;
   lang: 'ar' | 'en';
@@ -181,17 +198,31 @@ const SETTINGS_KEY = 'apex_horizon_driver_settings_v1';
 const TELEMETRY_KEY = 'apex_horizon_driver_telemetry_v1';
 
 export const DEFAULT_DRIVER_SETTINGS: DriverSettings = {
+  feelProfile: 'sport',
   abs: true,
   tcs: true,
+  esc: true,
+  steerAssist: true,
+  autoTransmission: true,
+  drivingLine: false,
+  debugTelemetry: false,
+  mobileSteerMode: 'buttons',
   steerSensitivity: 1.0,
+  steerDeadzone: 0.03,
+  steerResponse: 1.0,
+  throttleSensitivity: 1.0,
+  brakeSensitivity: 1.0,
+  controllerDeadzone: 0.07,
   timeOfDay: 'day',
   reduceMotion: false,
   lang: 'ar',
   volumes: {
     master: 0.9,
     engine: 0.9,
+    transmission: 0.85,
     tires: 0.85,
-    environment: 0.8
+    environment: 0.8,
+    ui: 0.85
   }
 };
 
@@ -208,23 +239,44 @@ export function loadDriverSettings(): DriverSettings {
       parsed.timeOfDay === 'sunrise' || parsed.timeOfDay === 'day' || parsed.timeOfDay === 'sunset'
         ? parsed.timeOfDay
         : 'day';
-    const clamp01 = (v: unknown, fb: number) => {
+    const feelProfile: DrivingFeelProfileId =
+      parsed.feelProfile === 'comfort' || parsed.feelProfile === 'sport' || parsed.feelProfile === 'pro'
+        ? parsed.feelProfile
+        : 'sport';
+    const mobileSteerMode: MobileSteerMode =
+      parsed.mobileSteerMode === 'buttons' || parsed.mobileSteerMode === 'wheel' || parsed.mobileSteerMode === 'tilt'
+        ? parsed.mobileSteerMode
+        : 'buttons';
+    const clampRange = (v: unknown, min: number, max: number, fb: number) => {
       const n = Number(v);
-      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fb;
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fb;
     };
-    const sens = Number(parsed.steerSensitivity);
     return {
+      feelProfile,
       abs: parsed.abs !== undefined ? Boolean(parsed.abs) : true,
       tcs: parsed.tcs !== undefined ? Boolean(parsed.tcs) : true,
-      steerSensitivity: Number.isFinite(sens) ? Math.max(0.6, Math.min(1.5, sens)) : 1.0,
+      esc: parsed.esc !== undefined ? Boolean(parsed.esc) : true,
+      steerAssist: parsed.steerAssist !== undefined ? Boolean(parsed.steerAssist) : true,
+      autoTransmission: parsed.autoTransmission !== undefined ? Boolean(parsed.autoTransmission) : true,
+      drivingLine: Boolean(parsed.drivingLine),
+      debugTelemetry: Boolean(parsed.debugTelemetry),
+      mobileSteerMode,
+      steerSensitivity: clampRange(parsed.steerSensitivity, 0.6, 1.5, 1.0),
+      steerDeadzone: clampRange(parsed.steerDeadzone, 0.0, 0.20, 0.03),
+      steerResponse: clampRange(parsed.steerResponse, 0.6, 1.5, 1.0),
+      throttleSensitivity: clampRange(parsed.throttleSensitivity, 0.6, 1.5, 1.0),
+      brakeSensitivity: clampRange(parsed.brakeSensitivity, 0.6, 1.5, 1.0),
+      controllerDeadzone: clampRange(parsed.controllerDeadzone, 0.02, 0.25, 0.07),
       timeOfDay: tod,
       reduceMotion: Boolean(parsed.reduceMotion),
       lang: parsed.lang === 'en' ? 'en' : 'ar',
       volumes: {
-        master: clamp01(parsed.volumes?.master, 0.9),
-        engine: clamp01(parsed.volumes?.engine, 0.9),
-        tires: clamp01(parsed.volumes?.tires, 0.85),
-        environment: clamp01(parsed.volumes?.environment, 0.8)
+        master: clampRange(parsed.volumes?.master, 0, 1, 0.9),
+        engine: clampRange(parsed.volumes?.engine, 0, 1, 0.9),
+        transmission: clampRange(parsed.volumes?.transmission, 0, 1, 0.85),
+        tires: clampRange(parsed.volumes?.tires, 0, 1, 0.85),
+        environment: clampRange(parsed.volumes?.environment, 0, 1, 0.8),
+        ui: clampRange(parsed.volumes?.ui, 0, 1, 0.85)
       }
     };
   } catch {

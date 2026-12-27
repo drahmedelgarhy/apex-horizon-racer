@@ -3,7 +3,9 @@ import * as THREE from 'three';
 export type SurfaceType =
   | 'asphalt'
   | 'wet_asphalt'
+  | 'gravel'
   | 'dirt'
+  | 'sand'
   | 'orange_ramp'
   | 'skyway'
   | 'gap';
@@ -43,7 +45,9 @@ const SURFACE_COLORS: Record<Exclude<SurfaceType, 'gap'>, [number, number, numbe
   asphalt: [0.07, 0.08, 0.10],
   skyway: [0.07, 0.08, 0.10],
   orange_ramp: [0.14, 0.09, 0.06],
+  gravel: [0.30, 0.28, 0.25],
   dirt: [0.34, 0.25, 0.16],
+  sand: [0.46, 0.38, 0.24],
   wet_asphalt: [0.10, 0.16, 0.22]
 };
 
@@ -402,7 +406,12 @@ export class TireMarksSystem {
 
   private intensityToAlpha(intensity: number, surface: SurfaceType): number {
     const t = Math.max(0, Math.min(1, (intensity - MIN_EMIT_INTENSITY) / (1 - MIN_EMIT_INTENSITY)));
-    const base = surface === 'dirt' ? 0.52 : surface === 'wet_asphalt' ? 0.42 : 0.72;
+    const base =
+      surface === 'dirt' || surface === 'gravel' || surface === 'sand'
+        ? 0.52
+        : surface === 'wet_asphalt'
+        ? 0.42
+        : 0.72;
     return base * (0.28 + 0.72 * t);
   }
 

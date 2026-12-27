@@ -478,7 +478,7 @@ export class DrivingVFX {
       return;
     }
 
-    if (surface === 'dirt') {
+    if (surface === 'dirt' || surface === 'gravel' || surface === 'sand') {
       if (speedMs <= 6 && slip <= 0.22) return;
       const speedFactor = Math.max(0, Math.min(1, (speedMs - 6) / 34));
       const factor = Math.max(speedFactor, slip);

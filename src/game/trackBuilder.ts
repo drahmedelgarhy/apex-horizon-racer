@@ -3121,8 +3121,14 @@ export function buildTrack(
     let surface: SurfaceType = baseSurface;
 
     if (baseSurface === 'asphalt') {
-      if (absD > halfW - 0.3) {
-        surface = 'dirt';
+      if (absD > halfW - 0.15) {
+        if (trackId === 'pacific_horizon' && absD > halfW + 1.15) {
+          surface = 'sand';
+        } else if (absD <= halfW + 1.25) {
+          surface = 'gravel';
+        } else {
+          surface = 'dirt';
+        }
       } else if (sEff >= cfg.wetRange[0] && sEff <= cfg.wetRange[1] && absD <= halfW) {
         surface = 'wet_asphalt';
       }
@@ -3139,7 +3145,7 @@ export function buildTrack(
         absD <= halfW + 1.1;
       if (onKerb) {
         roadBumpY += Math.sin(sEff * 6.5) * 0.028;
-      } else if (surface === 'dirt') {
+      } else if (surface === 'gravel' || surface === 'dirt' || surface === 'sand') {
         roadBumpY += Math.sin(sEff * 2.1 + d * 3.4) * 0.02 + Math.cos(sEff * 4.8) * 0.012;
       }
     } else if (baseSurface === 'skyway') {

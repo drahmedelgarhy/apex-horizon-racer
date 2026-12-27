@@ -95,7 +95,7 @@ export interface ChassisDef {
   brand: string;
   categoryAr: string;
   drivetrain: 'RWD' | 'AWD' | 'FWD';
-  engineFamily: 'v12' | 'v10' | 'v8' | 'w16' | 'inline6' | 'ev_hyper';
+  engineFamily: 'v12' | 'v10' | 'v8' | 'w16' | 'inline6' | 'flat6' | 'v6' | 'inline4' | 'ev_hyper';
   defaultPaint: string;
   defaultAccent: string;
   defaultFinish: FinishId;
@@ -180,17 +180,17 @@ export const CHASSIS_LIST: ChassisDef[] = [
   {
     id: 'gt_apex',
     brand: 'APEX',
-    categoryAr: 'حلبات GT',
-    drivetrain: 'AWD',
-    engineFamily: 'v8',
+    categoryAr: 'كأس تورينج TCR',
+    drivetrain: 'FWD',
+    engineFamily: 'inline4',
     defaultPaint: '#0f766e',
     defaultAccent: '#facc15',
     defaultFinish: 'metallic',
     defaultRimStyle: 'mesh',
     defaultRimColor: '#e4e4e7',
     defaultSpoiler: 'gt_wing',
-    nameAr: 'أبيكس GT-R',
-    nameEn: 'Apex GT-R',
+    nameAr: 'أبيكس GT-R تورينج',
+    nameEn: 'Apex GT-R TCR',
     price: 18000,
     baseSpeed: 298,
     baseAccel: 62,
@@ -198,7 +198,7 @@ export const CHASSIS_LIST: ChassisDef[] = [
     baseBrake: 64,
     baseAero: 65,
     basePi: 580,
-    descAr: 'سيارة سباق كلاسيكية متوازنة مثالية للدريفت والتحكم على الطرق الجبلية.'
+    descAr: 'سيارة سباق تورينج أمامية الدفع (FWD 2.0T) بدفرنس Torsen دقيقة في المنعطفات الجبلية.'
   },
   {
     id: 'spyder_rs',
@@ -228,7 +228,7 @@ export const CHASSIS_LIST: ChassisDef[] = [
     brand: 'APEX',
     categoryAr: 'بروتوتايب LMP',
     drivetrain: 'AWD',
-    engineFamily: 'v12',
+    engineFamily: 'v6',
     defaultPaint: '#f8fafc',
     defaultAccent: '#22d3ee',
     defaultFinish: 'pearl',
@@ -389,7 +389,7 @@ export const CHASSIS_LIST: ChassisDef[] = [
     brand: 'STUTTGART',
     categoryAr: 'حلبات GT',
     drivetrain: 'RWD',
-    engineFamily: 'inline6',
+    engineFamily: 'flat6',
     defaultPaint: '#707a85',
     defaultAccent: '#e11d48',
     defaultFinish: 'metallic',

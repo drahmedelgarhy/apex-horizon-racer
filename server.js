@@ -41,6 +41,10 @@ const TIRE_MAP = {
 };
 const FINISH_MAP = { metallic: 0, matte: 1500, pearl: 3200, carbon: 5500 };
 const LIVERY_SET = new Set(['none', 'racing_stripe', 'apex_pro', 'horizon_split']);
+const BUMPER_SET = new Set(['stock', 'sport', 'gt_aero']);
+const EXHAUST_SET = new Set(['dual', 'quad', 'center_titanium']);
+const TINT_SET = new Set(['clear', 'smoked', 'limo']);
+const HEADLIGHT_SET = new Set(['xenon', 'warm_gt', 'ice_blue']);
 const SPOILER_MAP = {
   none: { price: 0, aeroBonus: 0 },
   lip: { price: 1800, aeroBonus: 5 },
@@ -386,7 +390,7 @@ app.put('/api/cars/:carId', requireAuth, async (req, res) => {
 
       const updated = {
         ...car,
-        name: String(body.name || car.name).trim().slice(0, 48) || car.name,
+        name: sanitizeDisplayName(body.name || car.name),
         chassis,
         tireId,
         bodyConfig: {
@@ -401,7 +405,12 @@ app.put('/api/cars/:carId', requireAuth, async (req, res) => {
           rimColor: sanitizeColor(bc.rimColor, car.bodyConfig.rimColor),
           rideHeight: sanitizeInt(bc.rideHeight, 0, 2, car.bodyConfig.rideHeight),
           bodyWidth: sanitizeInt(bc.bodyWidth, 0, 2, car.bodyConfig.bodyWidth),
-          wheelbase: sanitizeInt(bc.wheelbase, 0, 2, car.bodyConfig.wheelbase)
+          wheelbase: sanitizeInt(bc.wheelbase, 0, 2, car.bodyConfig.wheelbase),
+          bumperStyle: BUMPER_SET.has(bc.bumperStyle) ? bc.bumperStyle : (car.bodyConfig.bumperStyle || 'sport'),
+          exhaustStyle: EXHAUST_SET.has(bc.exhaustStyle) ? bc.exhaustStyle : (car.bodyConfig.exhaustStyle || 'dual'),
+          windowTint: TINT_SET.has(bc.windowTint) ? bc.windowTint : (car.bodyConfig.windowTint || 'smoked'),
+          headlightTint: HEADLIGHT_SET.has(bc.headlightTint) ? bc.headlightTint : (car.bodyConfig.headlightTint || 'xenon'),
+          caliperColor: sanitizeColor(bc.caliperColor, car.bodyConfig.caliperColor || '#ef4444')
         }
       };
 

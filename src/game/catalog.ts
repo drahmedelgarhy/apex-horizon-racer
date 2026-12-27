@@ -9,6 +9,11 @@ export type DiffuserId = 'stock' | 'aero' | 'extreme';
 export type RimStyleId = 'five_spoke' | 'mesh' | 'turbofan' | 'aero_disc';
 export type TrackId = 'sierra_canyon' | 'red_rock_volcano' | 'pacific_horizon';
 
+export type BumperStyleId = 'stock' | 'sport' | 'gt_aero';
+export type ExhaustStyleId = 'dual' | 'quad' | 'center_titanium';
+export type WindowTintId = 'clear' | 'smoked' | 'limo';
+export type HeadlightTintId = 'xenon' | 'warm_gt' | 'ice_blue';
+
 export interface BodyConfig {
   paintColor: string;
   accentColor: string;
@@ -22,6 +27,11 @@ export interface BodyConfig {
   rideHeight: number; // 0..2 (low, mid, high)
   bodyWidth: number;  // 0..2 (narrow, mid, wide)
   wheelbase: number;  // 0..2 (short, mid, long)
+  bumperStyle?: BumperStyleId;
+  exhaustStyle?: ExhaustStyleId;
+  windowTint?: WindowTintId;
+  headlightTint?: HeadlightTintId;
+  caliperColor?: string;
 }
 
 export interface UpgradeLevels {
@@ -321,6 +331,32 @@ export const RIM_OPTIONS: { id: RimStyleId; nameAr: string; price: number }[] = 
   { id: 'turbofan', nameAr: 'توربو فان', price: 3600 },
   { id: 'aero_disc', nameAr: 'قرص أيرو مغلق', price: 5200 }
 ];
+
+export const BUMPER_OPTIONS: { id: BumperStyleId; nameAr: string }[] = [
+  { id: 'stock', nameAr: 'صدام قياسي' },
+  { id: 'sport', nameAr: 'صدام سبورت' },
+  { id: 'gt_aero', nameAr: 'صدام GT أيرو' }
+];
+
+export const EXHAUST_OPTIONS: { id: ExhaustStyleId; nameAr: string }[] = [
+  { id: 'dual', nameAr: 'مزدوج رياضي' },
+  { id: 'quad', nameAr: 'رباعي كروم' },
+  { id: 'center_titanium', nameAr: 'تيتانيوم مركزي' }
+];
+
+export const WINDOW_TINT_OPTIONS: { id: WindowTintId; nameAr: string; opacity: number }[] = [
+  { id: 'clear', nameAr: 'زجاج شفاف', opacity: 0.34 },
+  { id: 'smoked', nameAr: 'فاميه متوسط', opacity: 0.58 },
+  { id: 'limo', nameAr: 'فاميه داكن', opacity: 0.82 }
+];
+
+export const HEADLIGHT_TINT_OPTIONS: { id: HeadlightTintId; nameAr: string; hex: number }[] = [
+  { id: 'xenon', nameAr: 'زينون أبيض', hex: 0xf0f9ff },
+  { id: 'warm_gt', nameAr: 'أصفر GT سباقي', hex: 0xfde047 },
+  { id: 'ice_blue', nameAr: 'أزرق ثلجي', hex: 0xbae6fd }
+];
+
+export const CALIPER_SWATCHES = ['#ef4444', '#f97316', '#facc15', '#22d3ee', '#22c55e', '#e2e8f0'];
 
 export const TRACKS: TrackDef[] = [
   {

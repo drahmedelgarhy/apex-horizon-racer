@@ -393,6 +393,20 @@ interface ApexShaderUserData {
     uApexHazeSunDir: { value: THREE.Vector3 };
     uApexHazeStrength: { value: number };
   };
+  __apexCarPaintUniforms?: {
+    uApexPaintFlop: { value: number };
+    uApexPaintFlake: { value: number };
+    uApexPaintEnabled: { value: number };
+  };
+  __apexAsphaltUniforms?: {
+    uApexAsphMacroAmp: { value: number };
+    uApexAsphMicroAmp: { value: number };
+    uApexAsphPatchStrength: { value: number };
+    uApexAsphWetness: { value: number };
+    uApexAsphRoughMin: { value: number };
+    uApexAsphRoughMax: { value: number };
+    uApexAsphRoughShift: { value: number };
+  };
 }
 
 function chainMaterialShader(mat: THREE.Material, key: string, patch: ShaderPatchFn): void {
@@ -461,6 +475,7 @@ const asphaltCache = new Map<AsphaltVariant, PBRTextureSet>();
 const rampCache = new Map<number, PBRTextureSet>();
 const tireCache = new Map<string, PBRTextureSet>();
 const cliffCache = new Map<number, PBRTextureSet>();
+let tireSidewallCache: PBRTextureSet | null = null;
 let carbonCache: PBRTextureSet | null = null;
 let brushedMetalCache: PBRTextureSet | null = null;
 let brakeRotorCache: PBRTextureSet | null = null;
@@ -494,86 +509,95 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
       const i = y * size + x;
       const idx = i * 4;
 
-      // Multi-octave stone aggregate + macro tonal breakup
-      const macro = tileableFbm2D(u, v, 4, 4, seedOffset);
+      // Multi-octave stone aggregate + macro tonal breakup (fast 256px cached)
+      const macro = tileableFbm2D(u, v, 4, 3, seedOffset);
       const mid = tileableFbm2D(u, v, 16, 3, seedOffset + 41);
+      const pebble = tileableNoise2D(u * 48, v * 48, 48, 48, seedOffset + 173);
+      const microStone = tileableNoise2D(u * 96, v * 96, 96, 96, seedOffset + 211);
       const fine = seededHash2D(x, y, seedOffset + 99);
-      const pebble = tileableNoise2D(u * 64, v * 64, 64, 64, seedOffset + 173);
-      const sparkle = seededHash2D(x, y, seedOffset + 251) > 0.985 ? 1.0 : 0.0;
+      const mineralHash = seededHash2D(x, y, seedOffset + 251);
+      const sparkle = mineralHash > 0.978 ? 1.0 : 0.0;
+      const warmChip = mineralHash < 0.14 ? 1.0 : 0.0;
 
       let baseR = 46;
       let baseG = 50;
-      let baseB = 57;
-      let h = mid * 0.14 + pebble * 0.50 + fine * 0.36;
-      let rough = 0.84 + (1 - pebble) * 0.08 + (fine - 0.5) * 0.05;
-      let ao = 0.88 + mid * 0.10;
+      let baseB = 56;
+      let h = mid * 0.16 + pebble * 0.36 + microStone * 0.28 + fine * 0.20;
+      let rough = 0.84 + (1 - pebble) * 0.06 + (1 - microStone) * 0.04 + (fine - 0.5) * 0.04;
+      let ao = 0.86 + mid * 0.08 + pebble * 0.06;
 
-      // Aggregate contrast
-      const stoneVar = (pebble - 0.5) * 20 + (fine - 0.5) * 14 + (macro - 0.5) * 14;
-      // Subtle crack / tar repair seam
+      // Aggregate tonal contrast with subtle multi-mineral granite flecks
+      const stoneVar =
+        (pebble - 0.5) * 24 + (microStone - 0.5) * 18 + (fine - 0.5) * 12 + (macro - 0.5) * 12;
+      // Subtle sealed crack / tar repair seam
       const crackNoise = tileableFbm2D(u * 1.0 + 0.13, v * 2.0, 6, 3, seedOffset + 313);
       const crackMask = smoothstep(0.492, 0.5, crackNoise) * (1 - smoothstep(0.5, 0.508, crackNoise));
 
       if (variant === 'road') {
-        baseR = 48 + stoneVar;
-        baseG = 52 + stoneVar;
-        baseB = 59 + stoneVar;
+        baseR = 47 + stoneVar + warmChip * 7;
+        baseG = 50 + stoneVar + warmChip * 4;
+        baseB = 56 + stoneVar - warmChip * 3;
 
-        // Slight quartz/mineral glint flecks
+        // Crisp quartz/mineral aggregate flecks without turning dry road shiny
         if (sparkle > 0) {
-          baseR += 20;
-          baseG += 21;
-          baseB += 24;
-          rough -= 0.07;
+          baseR += 24;
+          baseG += 25;
+          baseB += 27;
+          rough -= 0.04;
         }
 
-        // Longitudinal rubberized tire-wear tracks in both lanes
+        // Longitudinal rubberized tire-wear polishing in both driving lanes
         const trackCenters = [0.22, 0.35, 0.65, 0.78];
         let tireWear = 0;
         for (const tc of trackCenters) {
           const d = Math.abs(u - tc);
           tireWear = Math.max(tireWear, 1 - smoothstep(0.015, 0.075, d));
         }
-        tireWear *= 0.65 + 0.35 * macro;
+        tireWear *= 0.62 + 0.38 * macro;
         baseR = lerp(baseR, baseR * 0.80, tireWear);
         baseG = lerp(baseG, baseG * 0.80, tireWear);
         baseB = lerp(baseB, baseB * 0.82, tireWear);
-        rough = lerp(rough, 0.74, tireWear);
-        h = lerp(h, h * 0.82, tireWear * 0.5);
+        rough = lerp(rough, 0.80, tireWear);
+        h = lerp(h, h * 0.82, tireWear * 0.45);
 
-        // Sealed crack seams (slightly glossy dark bitumen)
+        // Sealed bitumen crack seams (slightly darker & smoother than coarse stone)
         if (crackMask > 0.01) {
-          baseR = lerp(baseR, 28, crackMask * 0.65);
-          baseG = lerp(baseG, 30, crackMask * 0.65);
-          baseB = lerp(baseB, 34, crackMask * 0.65);
-          rough = lerp(rough, 0.62, crackMask * 0.55);
-          h -= crackMask * 0.12;
-          ao -= crackMask * 0.20;
+          baseR = lerp(baseR, 26, crackMask * 0.68);
+          baseG = lerp(baseG, 28, crackMask * 0.68);
+          baseB = lerp(baseB, 32, crackMask * 0.68);
+          rough = lerp(rough, 0.72, crackMask * 0.6);
+          h -= crackMask * 0.14;
+          ao -= crackMask * 0.22;
         }
 
-        // Subtle weathering noise on painted lane lines
-        const paintWear = 0.8 + 0.2 * smoothstep(0.25, 0.75, pebble);
+        // Strictly matte dry road aggregate calibration (0.80..0.93 outside cracks/paint)
+        if (crackMask < 0.05) {
+          rough = Math.min(0.93, Math.max(0.80, rough));
+        }
+
+        // Subtle weathering noise on thermoplastic painted lane lines
+        const paintWear = 0.82 + 0.18 * smoothstep(0.22, 0.72, pebble);
 
         // Outer crisp white edge lines
         const edgeDist = Math.min(Math.abs(u - 0.055), Math.abs(u - 0.945));
         const edgeMask = (1 - smoothstep(0.010, 0.015, edgeDist)) * paintWear;
         if (edgeMask > 0) {
-          baseR = lerp(baseR, 224, edgeMask);
-          baseG = lerp(baseG, 228, edgeMask);
-          baseB = lerp(baseB, 234, edgeMask);
-          rough = lerp(rough, 0.58, edgeMask);
+          baseR = lerp(baseR, 226, edgeMask);
+          baseG = lerp(baseG, 229, edgeMask);
+          baseB = lerp(baseB, 235, edgeMask);
+          rough = lerp(rough, 0.68, edgeMask);
           h += edgeMask * 0.05;
         }
 
-        // Dashed amber/white center divider
+        // Dashed golden/amber center divider
         const centerDist = Math.abs(u - 0.5);
         const inDash = v < 0.36 || (v > 0.5 && v < 0.86);
         const centerMask = inDash ? (1 - smoothstep(0.008, 0.012, centerDist)) * paintWear : 0;
         if (centerMask > 0) {
-          baseR = lerp(baseR, 235, centerMask);
-          baseG = lerp(baseG, 188, centerMask);
-          baseB = lerp(baseB, 72, centerMask);
-          rough = lerp(rough, 0.56, centerMask);
+          baseR = lerp(baseR, 236, centerMask);
+          baseG = lerp(baseG, 189, centerMask);
+          baseB = lerp(baseB, 70, centerMask);
+          rough = lerp(rough, 0.66, centerMask);
           h += centerMask * 0.04;
         }
       } else if (variant === 'paddock') {
@@ -581,7 +605,7 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
         baseG = 44 + stoneVar * 0.65;
         baseB = 52 + stoneVar * 0.7;
         h = mid * 0.34 + pebble * 0.28 + fine * 0.2;
-        rough = 0.58 + (1 - macro) * 0.14 + (pebble - 0.5) * 0.06;
+        rough = 0.62 + (1 - macro) * 0.14 + (pebble - 0.5) * 0.06;
 
         // Clean architectural concrete-tarmac slab expansion seams
         const seamU = Math.min(u, 1 - u, Math.abs(u - 0.5));
@@ -595,42 +619,42 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
           baseG = lerp(baseG, 25, seam * 0.8);
           baseB = lerp(baseB, 30, seam * 0.8);
           h -= seam * 0.45;
-          rough = lerp(rough, 0.78, seam);
+          rough = lerp(rough, 0.84, seam);
           ao -= seam * 0.45;
         }
       } else if (variant === 'wet') {
-        baseR = 32 + stoneVar * 0.75;
-        baseG = 36 + stoneVar * 0.75;
-        baseB = 43 + stoneVar * 0.8;
-        rough = 0.64 + (1 - mid) * 0.14;
+        baseR = 31 + stoneVar * 0.72 + warmChip * 4;
+        baseG = 35 + stoneVar * 0.72 + warmChip * 2;
+        baseB = 42 + stoneVar * 0.78;
+        rough = 0.60 + (1 - mid) * 0.14;
 
-        // Organic FBM puddle mask for mirror-like rain reflections
+        // Organic FBM puddle mask for mirror-like rain reflections (0.06..0.32 wet/damp range)
         const puddleRaw = tileableFbm2D(u, v, 3, 4, seedOffset + 601);
-        const dampMask = smoothstep(0.36, 0.52, puddleRaw);
-        const puddleMask = smoothstep(0.50, 0.60, puddleRaw);
+        const dampMask = smoothstep(0.32, 0.48, puddleRaw);
+        const puddleMask = smoothstep(0.48, 0.60, puddleRaw);
 
         // Damp porous asphalt darkens significantly
-        baseR = lerp(baseR, baseR * 0.72, dampMask);
-        baseG = lerp(baseG, baseG * 0.74, dampMask);
-        baseB = lerp(baseB, baseB * 0.78, dampMask);
-        rough = lerp(rough, 0.34, dampMask);
+        baseR = lerp(baseR, baseR * 0.70, dampMask);
+        baseG = lerp(baseG, baseG * 0.72, dampMask);
+        baseB = lerp(baseB, baseB * 0.76, dampMask);
+        rough = lerp(rough, 0.24 + 0.08 * (1 - microStone), dampMask);
 
-        // Standing puddles flatten micro-normal heightfield & drop roughness near mirror
-        baseR = lerp(baseR, 18, puddleMask * 0.65);
-        baseG = lerp(baseG, 22, puddleMask * 0.65);
-        baseB = lerp(baseB, 28, puddleMask * 0.65);
-        h = lerp(h, 0.52, puddleMask * 0.94);
-        rough = lerp(rough, 0.07 + 0.04 * fine, puddleMask);
+        // Standing puddles flatten micro-normal heightfield & drop roughness to 0.06..0.11
+        baseR = lerp(baseR, 17, puddleMask * 0.68);
+        baseG = lerp(baseG, 21, puddleMask * 0.68);
+        baseB = lerp(baseB, 27, puddleMask * 0.68);
+        h = lerp(h, 0.52, puddleMask * 0.95);
+        rough = lerp(rough, 0.06 + 0.05 * fine, puddleMask);
         ao = lerp(ao, 0.96, puddleMask);
 
         // Subtle rain-darkened edge stripes
         const edgeDist = Math.min(Math.abs(u - 0.055), Math.abs(u - 0.945));
         const edgeMask = (1 - smoothstep(0.010, 0.015, edgeDist)) * (1 - puddleMask * 0.35);
         if (edgeMask > 0) {
-          baseR = lerp(baseR, 198, edgeMask * 0.85);
-          baseG = lerp(baseG, 206, edgeMask * 0.85);
+          baseR = lerp(baseR, 202, edgeMask * 0.85);
+          baseG = lerp(baseG, 208, edgeMask * 0.85);
           baseB = lerp(baseB, 218, edgeMask * 0.85);
-          rough = lerp(rough, lerp(0.45, 0.14, puddleMask), edgeMask);
+          rough = lerp(rough, lerp(0.42, 0.14, puddleMask), edgeMask);
         }
       } else {
         // 'skyway' architectural elevated polymer/concrete highway deck
@@ -641,7 +665,7 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
         // Micro-tined longitudinal traction grooves
         const tine = Math.sin(u * Math.PI * 192) * 0.5 + 0.5;
         h = mid * 0.3 + pebble * 0.22 + tine * 0.26;
-        rough = 0.68 + (1 - tine) * 0.12 + (macro - 0.5) * 0.08;
+        rough = 0.72 + (1 - tine) * 0.12 + (macro - 0.5) * 0.08;
 
         // Transverse steel-plate expansion joints
         const jointV = Math.min(v, 1 - v, Math.abs(v - 0.5));
@@ -650,7 +674,7 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
           baseR = lerp(baseR, 38, jointMask * 0.8);
           baseG = lerp(baseG, 42, jointMask * 0.8);
           baseB = lerp(baseB, 49, jointMask * 0.8);
-          rough = lerp(rough, 0.38, jointMask);
+          rough = lerp(rough, 0.42, jointMask);
           h -= jointMask * 0.52;
           ao -= jointMask * 0.5;
         }
@@ -662,7 +686,7 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
           baseR = lerp(baseR, 232, edgeMask);
           baseG = lerp(baseG, 237, edgeMask);
           baseB = lerp(baseB, 245, edgeMask);
-          rough = lerp(rough, 0.52, edgeMask);
+          rough = lerp(rough, 0.60, edgeMask);
         }
         const centerDist = Math.abs(u - 0.5);
         const inDash = (v > 0.08 && v < 0.40) || (v > 0.58 && v < 0.90);
@@ -671,7 +695,7 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
           baseR = lerp(baseR, 241, centerMask);
           baseG = lerp(baseG, 245, centerMask);
           baseB = lerp(baseB, 249, centerMask);
-          rough = lerp(rough, 0.5, centerMask);
+          rough = lerp(rough, 0.58, centerMask);
         }
       }
 
@@ -683,7 +707,7 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
   }
 
   ctx.putImageData(img, 0, 0);
-  const normalStrength = variant === 'wet' ? 1.0 : variant === 'skyway' ? 1.15 : 1.25;
+  const normalStrength = variant === 'wet' ? 1.05 : variant === 'skyway' ? 1.2 : 1.45;
   const set: PBRTextureSet = {
     map: makeCanvasTexture(canvas, true, THREE.RepeatWrapping, 8),
     normalMap: createNormalMapFromHeight(heights, size, normalStrength),
@@ -692,6 +716,169 @@ export function getAsphaltTextures(variant: AsphaltVariant = 'road'): PBRTexture
   };
   asphaltCache.set(variant, set);
   return set;
+}
+
+/**
+ * Injects world-space dual-scale asphalt breakup via `onBeforeCompile` so roads never
+ * appear tiled at any distance:
+ *  - Macro variation (18-45m in world XZ): low-frequency tone, tar repair patches & roughness drift.
+ *  - Micro stone aggregate (~0.65m + fine mineral grit, distance-faded beyond 38m to prevent shimmer).
+ * Preserves painted white edge stripes, golden center dashes, and mirror-like wet puddle reflections.
+ */
+export function applyDualScaleAsphalt(
+  mat: THREE.MeshStandardMaterial,
+  variant: AsphaltVariant = 'road'
+): void {
+  const ud = mat.userData as ApexShaderUserData;
+  const macroAmp = variant === 'paddock' ? 0.14 : variant === 'skyway' ? 0.16 : 0.24;
+  const microAmp = variant === 'wet' ? 0.65 : variant === 'paddock' ? 0.55 : 0.90;
+  const patchStrength = variant === 'road' ? 0.85 : variant === 'wet' ? 0.55 : variant === 'skyway' ? 0.25 : 0.30;
+  const wetness = variant === 'wet' ? 1.0 : 0.0;
+  const roughMin = variant === 'wet' ? 0.05 : variant === 'paddock' ? 0.54 : variant === 'skyway' ? 0.56 : 0.72;
+  const roughMax = variant === 'wet' ? 0.78 : variant === 'paddock' ? 0.88 : variant === 'skyway' ? 0.90 : 0.95;
+  const roughShift = variant === 'wet' ? 0.12 : variant === 'road' ? 0.08 : 0.06;
+
+  if (!ud.__apexAsphaltUniforms) {
+    ud.__apexAsphaltUniforms = {
+      uApexAsphMacroAmp: { value: macroAmp },
+      uApexAsphMicroAmp: { value: microAmp },
+      uApexAsphPatchStrength: { value: patchStrength },
+      uApexAsphWetness: { value: wetness },
+      uApexAsphRoughMin: { value: roughMin },
+      uApexAsphRoughMax: { value: roughMax },
+      uApexAsphRoughShift: { value: roughShift }
+    };
+  } else {
+    const u = ud.__apexAsphaltUniforms;
+    u.uApexAsphMacroAmp.value = macroAmp;
+    u.uApexAsphMicroAmp.value = microAmp;
+    u.uApexAsphPatchStrength.value = patchStrength;
+    u.uApexAsphWetness.value = wetness;
+    u.uApexAsphRoughMin.value = roughMin;
+    u.uApexAsphRoughMax.value = roughMax;
+    u.uApexAsphRoughShift.value = roughShift;
+  }
+
+  chainMaterialShader(mat, 'apex_dual_scale_asphalt_v1', (shader) => {
+    const u = ud.__apexAsphaltUniforms!;
+    shader.uniforms.uApexAsphMacroAmp = u.uApexAsphMacroAmp;
+    shader.uniforms.uApexAsphMicroAmp = u.uApexAsphMicroAmp;
+    shader.uniforms.uApexAsphPatchStrength = u.uApexAsphPatchStrength;
+    shader.uniforms.uApexAsphWetness = u.uApexAsphWetness;
+    shader.uniforms.uApexAsphRoughMin = u.uApexAsphRoughMin;
+    shader.uniforms.uApexAsphRoughMax = u.uApexAsphRoughMax;
+    shader.uniforms.uApexAsphRoughShift = u.uApexAsphRoughShift;
+
+    injectWorldPosVarying(shader, 'vApexAsphWorldPos');
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uApexAsphMacroAmp;
+uniform float uApexAsphMicroAmp;
+uniform float uApexAsphPatchStrength;
+uniform float uApexAsphWetness;
+uniform float uApexAsphRoughMin;
+uniform float uApexAsphRoughMax;
+uniform float uApexAsphRoughShift;
+varying vec3 vApexAsphWorldPos;
+
+float _apxAsphHash( vec2 p ) {
+  vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+  p3 += dot( p3, p3.yzx + 33.33 );
+  return fract( ( p3.x + p3.y ) * p3.z );
+}
+
+float _apxAsphNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  vec2 q = f * f * ( 3.0 - 2.0 * f );
+  return mix(
+    mix( _apxAsphHash( i ), _apxAsphHash( i + vec2( 1.0, 0.0 ) ), q.x ),
+    mix( _apxAsphHash( i + vec2( 0.0, 1.0 ) ), _apxAsphHash( i + vec2( 1.0, 1.0 ) ), q.x ),
+    q.y
+  );
+}`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float _apxAsphLum = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+// Detect high-luminance painted white edge lines and golden center dashes (linear space > 0.18)
+float _apxAsphPaintMask = smoothstep( 0.18, 0.34, _apxAsphLum );
+float _apxAsphSurfMask = 1.0 - _apxAsphPaintMask;
+
+vec2 _apxAsphXZ = vApexAsphWorldPos.xz;
+vec2 _apxAsphRXZ = mat2( 0.80, -0.60, 0.60, 0.80 ) * _apxAsphXZ;
+
+// Macro world-space breakup (18m - 45m non-commensurate wavelengths)
+float _apxAsphM1 = _apxAsphNoise( _apxAsphXZ * 0.023 + vec2( 5.1, -3.7 ) );
+float _apxAsphM2 = _apxAsphNoise( _apxAsphRXZ * 0.055 + vec2( 19.3, -11.4 ) );
+float _apxAsphMacro = _apxAsphM1 * 0.58 + _apxAsphM2 * 0.42;
+
+// Organic weathered tar repair strips / resurfaced patches
+float _apxAsphTarN = _apxAsphNoise( _apxAsphRXZ * 0.078 + vec2( -31.7, 12.4 ) );
+float _apxAsphTarPatch = smoothstep( 0.66, 0.80, _apxAsphTarN ) * ( 0.65 + 0.35 * _apxAsphM1 ) * uApexAsphPatchStrength;
+
+// World-space macro wet puddle modulation (breaks up repeating puddle tiles on wet roads)
+float _apxAsphWetMacro = uApexAsphWetness * smoothstep( 0.55, 0.72, _apxAsphMacro );
+
+// Micro stone aggregate (~0.65m patch + fine granite & quartz grit, faded out beyond 38m)
+float _apxAsphDist = length( vApexAsphWorldPos - cameraPosition );
+float _apxAsphMicroFade = 1.0 - smoothstep( 12.0, 38.0, _apxAsphDist );
+float _apxAsphAggCoarse = 0.5;
+float _apxAsphAggFine = 0.5;
+float _apxAsphQuartz = 0.0;
+if ( _apxAsphMicroFade > 0.002 ) {
+  _apxAsphAggCoarse = _apxAsphNoise( _apxAsphXZ * 1.54 );
+  _apxAsphAggFine = _apxAsphNoise( _apxAsphRXZ * 10.5 + vec2( 3.7, 8.2 ) );
+  float _apxAsphGrit = _apxAsphNoise( _apxAsphXZ * 26.0 + vec2( -5.1, 13.9 ) );
+  _apxAsphAggFine = _apxAsphAggFine * 0.62 + _apxAsphGrit * 0.38;
+  _apxAsphQuartz = step( 0.935, _apxAsphHash( floor( _apxAsphXZ * 44.0 ) ) );
+}
+
+// Apply macro variation strongly to asphalt, very gently to painted lines
+float _apxAsphMacroTone = mix( 1.0 - uApexAsphMacroAmp, 1.0 + uApexAsphMacroAmp * 0.85, _apxAsphMacro );
+_apxAsphMacroTone *= mix( 1.0, 0.72, _apxAsphTarPatch );
+_apxAsphMacroTone *= mix( 1.0, 0.76, _apxAsphWetMacro );
+float _apxAsphPaintWear = mix( 0.94, 1.02, _apxAsphMacro );
+diffuseColor.rgb *= mix( _apxAsphPaintWear, _apxAsphMacroTone, _apxAsphSurfMask );
+
+// Apply micro granite aggregate contrast cleanly inside 38m (skip painted markings & standing puddles)
+float _apxAsphMicroTone = 0.87 + _apxAsphAggCoarse * 0.13 + _apxAsphAggFine * 0.16 + _apxAsphQuartz * 0.14;
+diffuseColor.rgb *= mix( 1.0, _apxAsphMicroTone, _apxAsphMicroFade * _apxAsphSurfMask * ( 1.0 - _apxAsphWetMacro ) * uApexAsphMicroAmp * 0.65 );`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+{
+  // Preserve mirror-smooth wet puddles (roughness < 0.22) and painted markings
+  float _apxAsphPuddleKeep = uApexAsphWetness * ( 1.0 - smoothstep( 0.14, 0.30, roughnessFactor ) );
+  float _apxAsphModMask = _apxAsphSurfMask * ( 1.0 - _apxAsphPuddleKeep );
+  float _apxAsphRoughDelta = ( _apxAsphMacro - 0.5 ) * uApexAsphRoughShift * 1.4
+                           - _apxAsphTarPatch * 0.085
+                           + ( 0.5 - _apxAsphAggFine ) * 0.07 * _apxAsphMicroFade * uApexAsphMicroAmp
+                           - _apxAsphQuartz * 0.055 * _apxAsphMicroFade;
+  roughnessFactor = mix( roughnessFactor, roughnessFactor + _apxAsphRoughDelta, _apxAsphModMask );
+  // World-space macro wet puddle patches smoothly pull roughness to mirror wetness
+  roughnessFactor = mix( roughnessFactor, 0.075 + 0.03 * _apxAsphAggCoarse, _apxAsphWetMacro * _apxAsphSurfMask * 0.82 );
+  roughnessFactor = clamp( roughnessFactor, uApexAsphRoughMin, uApexAsphRoughMax );
+}`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 _apxAsphFlatN = normal;
+#include <normal_fragment_maps>
+if ( _apxAsphWetMacro > 0.01 ) {
+  float _apxFnLen = length( _apxAsphFlatN );
+  vec3 _apxFn = _apxFnLen > 1e-5 ? _apxAsphFlatN / _apxFnLen : vec3( 0.0, 0.0, 1.0 );
+  vec3 _apxBlendedN = mix( normal, _apxFn, clamp( _apxAsphWetMacro * _apxAsphSurfMask * 0.72, 0.0, 0.85 ) );
+  float _apxBnLen = length( _apxBlendedN );
+  normal = _apxBnLen > 1e-5 ? _apxBlendedN / _apxBnLen : _apxFn;
+}`
+      );
+  });
 }
 
 /**
@@ -821,65 +1008,90 @@ export function getTireTreadTextures(tireId: string): PBRTextureSet {
       const scrub = tileableNoise2D(u * 48, v * 12, 48, 12, 1303);
 
       let groove = 0; // 0 = contact block, 1 = deep groove
+      let sipeDepth = 0; // delicate recessed micro-sipes carved into tread blocks
 
       if (isSlick) {
-        // Subtle wear-indicator dimples + faint compound grain
+        // Heat-cycled motorsport slick: wear-indicator dimples + faint mold parting seam
         const dimpleCols = [0.22, 0.5, 0.78];
         for (const dc of dimpleCols) {
           const dv = ((v * 6) % 1) - 0.5;
           const du = (u - dc) * 6;
           const dist = Math.hypot(du, dv);
-          if (dist < 0.14) {
-            groove = Math.max(groove, 1 - smoothstep(0.08, 0.14, dist));
+          if (dist < 0.145) {
+            groove = Math.max(groove, 1 - smoothstep(0.075, 0.145, dist));
           }
         }
-        // Subtle mold parting line near center
         const mold = 1 - smoothstep(0.004, 0.011, Math.abs(u - 0.5));
-        groove = Math.max(groove, mold * 0.22);
+        groove = Math.max(groove, mold * 0.25);
+        // Subtle circumferential heat-scrubbing bands
+        const band = Math.sin(u * Math.PI * 24) * 0.5 + 0.5;
+        sipeDepth = band * 0.06 * scrub;
       } else if (isSemiSlick) {
-        // Two wide circumferential aqua channels + minimal angled shoulder sipes
-        const ch = Math.min(Math.abs(sym - 0.28), Math.abs(sym - 0.66));
-        groove = Math.max(groove, 1 - smoothstep(0.045, 0.068, ch));
-        if (sym > 0.68) {
-          const sipe = Math.abs(((v * 10 + sym * 0.55) % 1) - 0.5);
-          groove = Math.max(groove, (1 - smoothstep(0.03, 0.055, sipe)) * 0.78);
+        // Authentic motorsport semi-slick: twin wide aqua channels + sweeping diagonal drainage grooves + shoulder sipes
+        const ch = Math.min(Math.abs(sym - 0.29), Math.abs(sym - 0.65));
+        groove = Math.max(groove, 1 - smoothstep(0.044, 0.068, ch));
+        // Inner curved wear-indicator dimples inside wide aqua channels
+        const dimpleV = Math.abs(((v * 8) % 1) - 0.5);
+        if (Math.abs(sym - 0.47) < 0.045 && dimpleV < 0.07) {
+          sipeDepth = Math.max(sipeDepth, 0.72 * (1 - smoothstep(0.025, 0.07, dimpleV)));
+        }
+        // Diagonal mid-block motorsport slashes
+        const diagPhase = Math.abs(((v * 8 + sym * 0.85) % 1) - 0.5);
+        if (sym > 0.34 && sym < 0.60) {
+          sipeDepth = Math.max(sipeDepth, (1 - smoothstep(0.026, 0.048, diagPhase)) * 0.82);
+        }
+        // Angled outer shoulder drainage cuts
+        if (sym > 0.69) {
+          const shCut = Math.abs(((v * 11 + sym * 0.62) % 1) - 0.5);
+          groove = Math.max(groove, (1 - smoothstep(0.032, 0.058, shCut)) * 0.88);
+          const fineSipe = Math.abs(((v * 11 + 0.5 + sym * 0.55) % 1) - 0.5);
+          sipeDepth = Math.max(sipeDepth, (1 - smoothstep(0.016, 0.030, fineSipe)) * 0.68);
         }
       } else if (isDrift) {
-        // Bold asymmetric chevron tread blocks built for slip angle bite
-        const centerCh = 1 - smoothstep(0.035, 0.055, sym);
-        const sideCh = 1 - smoothstep(0.03, 0.05, Math.abs(sym - 0.52));
-        const chevron = Math.abs(((v * 9 + sym * 0.9) % 1) - 0.5);
-        const crossCut = 1 - smoothstep(0.055, 0.09, chevron);
-        groove = Math.max(centerCh, sideCh, crossCut * (sym > 0.09 ? 0.95 : 0));
+        // Aggressive directional chevron tread blocks built for high slip-angle bite
+        const centerCh = 1 - smoothstep(0.032, 0.052, sym);
+        const sideCh = 1 - smoothstep(0.030, 0.050, Math.abs(sym - 0.52));
+        const chevron = Math.abs(((v * 9 + sym * 0.96) % 1) - 0.5);
+        const crossCut = 1 - smoothstep(0.052, 0.088, chevron);
+        const subSipe = Math.abs(((v * 9 + 0.5 + sym * 0.96) % 1) - 0.5);
+        sipeDepth = (1 - smoothstep(0.018, 0.034, subSipe)) * (sym > 0.10 ? 0.72 : 0.0);
+        groove = Math.max(centerCh, sideCh, crossCut * (sym > 0.08 ? 0.96 : 0));
       } else if (isSport) {
-        // Aggressive directional V-groove wet evacuation pattern
-        const centerRib = 1 - smoothstep(0.028, 0.048, sym);
-        const mainGrooves = Math.min(Math.abs(sym - 0.34), Math.abs(sym - 0.68));
-        const vGroove = Math.abs(((v * 12 + sym * 1.15) % 1) - 0.5);
-        const vCut = (1 - smoothstep(0.048, 0.082, vGroove)) * (sym > 0.1 ? 0.92 : 0.25);
+        // Flagship asymmetric 4-rib sport pattern + sweeping diagonal wet evacuation grooves + fine sipes
+        const centerRib = 1 - smoothstep(0.025, 0.044, sym);
+        const mainGrooves = Math.min(Math.abs(sym - 0.34), Math.abs(sym - 0.67));
+        const vGroove = Math.abs(((v * 12 + sym * 1.18 + (u > 0.5 ? 0.25 : 0.0)) % 1) - 0.5);
+        const vCut = (1 - smoothstep(0.042, 0.074, vGroove)) * (sym > 0.10 ? 0.92 : 0.28);
+        const microSipe = Math.abs(((v * 12 + 0.5 + sym * 1.05) % 1) - 0.5);
+        sipeDepth = (1 - smoothstep(0.016, 0.030, microSipe)) * (sym > 0.08 ? 0.66 : 0.0);
         groove = Math.max(centerRib * 0.85, 1 - smoothstep(0.036, 0.058, mainGrooves), vCut);
       } else {
-        // 'street_eco': Classic 4-groove multi-rib all-season road tire
+        // 'street_eco': Classic 4-groove multi-rib all-season road tire with interlocking sipes
         const g1 = 1 - smoothstep(0.028, 0.048, Math.abs(sym - 0.18));
         const g2 = 1 - smoothstep(0.028, 0.048, Math.abs(sym - 0.54));
-        const sipePhase = Math.abs(((v * 14 + (u > 0.5 ? 0.35 : 0.0) + sym * 0.4) % 1) - 0.5);
-        const sipe = (1 - smoothstep(0.026, 0.046, sipePhase)) * (sym > 0.22 ? 0.72 : 0.4);
+        const sipePhase = Math.abs(((v * 14 + (u > 0.5 ? 0.35 : 0.0) + sym * 0.42) % 1) - 0.5);
+        const sipe = (1 - smoothstep(0.022, 0.040, sipePhase)) * (sym > 0.21 ? 0.78 : 0.45);
+        const latCut = Math.abs(((v * 7 + (u > 0.5 ? 0.2 : 0.0)) % 1) - 0.5);
+        sipeDepth = (1 - smoothstep(0.015, 0.028, latCut)) * (sym > 0.58 ? 0.74 : 0.35);
         groove = Math.max(g1, g2, sipe);
       }
 
-      const h = clamp01(1 - groove * 0.88 - (1 - micro) * 0.09 - (1 - scrub) * 0.03);
+      const cut = Math.max(groove, sipeDepth * 0.76);
+      const h = clamp01(1 - groove * 0.90 - sipeDepth * 0.52 - (1 - micro) * 0.08 - (1 - scrub) * 0.03);
       const baseTone = isSlick
-        ? 25 + scrub * 10 + micro * 8
-        : 29 + (1 - groove) * 10 + micro * 9;
-      const grooveDark = 1 - groove * 0.58;
+        ? 25 + scrub * 9 + micro * 7
+        : 28 + (1 - cut) * 10 + micro * 8;
+      const grooveDark = 1 - groove * 0.64 - sipeDepth * 0.24;
       const r = baseTone * grooveDark;
       const g = (baseTone + 1) * grooveDark;
       const b = (baseTone + 3) * grooveDark;
 
-      // Physically realistic vulcanized rubber roughness (0.78..0.92, slightly scrubbed slick contact ~0.68)
-      const baseRough = isSlick ? 0.68 + micro * 0.12 : 0.8 + micro * 0.1;
-      const rough = lerp(baseRough, 0.94, groove);
-      const ao = clamp01(1 - groove * 0.68);
+      // Physically calibrated vulcanized rubber roughness (0.82..0.92 blocks, 0.95 deep grooves)
+      const baseRough = isSlick
+        ? clamp01(0.78 + micro * 0.08 + scrub * 0.04)
+        : clamp01(0.82 + micro * 0.09 + (1 - scrub) * 0.02);
+      const rough = lerp(baseRough, 0.95, cut);
+      const ao = clamp01(1 - groove * 0.72 - sipeDepth * 0.32);
 
       writePixel(data, idx, r, g, b, 255);
       heights[i] = h;
@@ -891,12 +1103,299 @@ export function getTireTreadTextures(tireId: string): PBRTextureSet {
   ctx.putImageData(img, 0, 0);
   const set: PBRTextureSet = {
     map: makeCanvasTexture(canvas, true, THREE.RepeatWrapping, 8),
-    normalMap: createNormalMapFromHeight(heights, size, isSlick ? 1.8 : 4.2),
+    normalMap: createNormalMapFromHeight(heights, size, isSlick ? 2.2 : 5.0),
     roughnessMap: makeGrayscaleTextureFromField(roughField, size, THREE.RepeatWrapping, 8),
     aoMap: makeGrayscaleTextureFromField(aoField, size, THREE.RepeatWrapping, 8, 0)
   };
   tireCache.set(key, set);
   return set;
+}
+
+/** Helper to draw crisp embossed typography evenly spaced along a circular tire sidewall arc. */
+function drawSidewallArcText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  cy: number,
+  radius: number,
+  centerAngle: number,
+  letterSpacing: number,
+  bottomOrientation: boolean
+): void {
+  const widths: number[] = [];
+  let totalArc = 0;
+  for (let i = 0; i < text.length; i++) {
+    const w = ctx.measureText(text[i]).width;
+    widths.push(w);
+    totalArc += w + (i < text.length - 1 ? letterSpacing : 0);
+  }
+  const totalAngle = totalArc / Math.max(1, radius);
+  const dir = bottomOrientation ? -1 : 1;
+  let angle = centerAngle - dir * (totalAngle * 0.5);
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const halfCharAngle = (widths[i] * 0.5) / Math.max(1, radius);
+    angle += dir * halfCharAngle;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle + (bottomOrientation ? -Math.PI / 2 : Math.PI / 2));
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+    angle += dir * (halfCharAngle + letterSpacing / Math.max(1, radius));
+  }
+  ctx.restore();
+}
+
+/**
+ * Cached 512px photorealistic circular tire sidewall PBR texture set.
+ * Features deep vulcanized satin-matte rubber (rgb ~26-32, roughness 0.56-0.66),
+ * concentric structural ribs, rim-protector lip, molded radial mold-lines, velvet-touch
+ * motorsport accent bands, TWI triangles, and raised embossed lettering
+ * (`APEX PILOT SPORT CUP` + `325/30 ZR21`) baked into albedo, Sobel normal, roughness, and AO.
+ */
+export function getTireSidewallTextures(): PBRTextureSet {
+  if (tireSidewallCache) return tireSidewallCache;
+
+  const size = 512;
+  const half = size * 0.5;
+
+  // 1) Offscreen anti-aliased height/emboss mask for razor-crisp lettering, ribs, and mold marks
+  const { canvas: embossCanvas, ctx: eCtx } = createCanvas(size);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, size, size);
+
+  // Concentric structural ribs & rim-protector bevels
+  const drawRing = (rNorm: number, lineW: number, shade: number): void => {
+    const v = clampByte(Math.round(shade * 255));
+    eCtx.strokeStyle = `rgb(${v},${v},${v})`;
+    eCtx.lineWidth = lineW;
+    eCtx.beginPath();
+    eCtx.arc(half, half, rNorm * half, 0, Math.PI * 2);
+    eCtx.stroke();
+  };
+  drawRing(0.585, 6.0, 0.72); // raised rim-protector lip
+  drawRing(0.656, 2.2, 0.55); // inner lettering channel rib
+  drawRing(0.674, 1.8, 0.48); // inner accent pin-rib
+  drawRing(0.858, 1.8, 0.48); // outer accent pin-rib
+  drawRing(0.876, 2.4, 0.58); // outer shoulder border rib
+
+  // Raised embossed primary & spec lettering (sized for crisp clearance on all system font fallbacks)
+  eCtx.fillStyle = '#ffffff';
+  eCtx.font = '800 24px "Arial Narrow", "Impact", sans-serif';
+  drawSidewallArcText(eCtx, 'APEX  PILOT  SPORT  CUP', half, half, 0.772 * half, -Math.PI / 2, 4.0, false);
+
+  eCtx.fillStyle = '#eaeaea';
+  eCtx.font = '700 20px "Arial Narrow", "Helvetica Neue", sans-serif';
+  drawSidewallArcText(eCtx, '325/30 ZR21  104Y  RADIAL', half, half, 0.772 * half, Math.PI / 2, 3.0, true);
+
+  // Subtle motorsport sidewall metadata stamps along inner curve
+  eCtx.fillStyle = '#c8c8c8';
+  eCtx.font = '600 11px "Arial", sans-serif';
+  drawSidewallArcText(eCtx, 'TREADWEAR 180   TRACTION AA   TEMP A', half, half, 0.706 * half, -Math.PI / 2, 2.0, false);
+  drawSidewallArcText(eCtx, 'DOT  APX9  R2   OUTSIDE   MAX 51 PSI', half, half, 0.706 * half, Math.PI / 2, 2.0, true);
+
+  // Directional rotation chevrons (left & right flanks)
+  const drawChevronStamp = (angleRad: number): void => {
+    for (let k = -1; k <= 1; k++) {
+      const a = angleRad + k * 0.055;
+      const rx = half + Math.cos(a) * 0.772 * half;
+      const ry = half + Math.sin(a) * 0.772 * half;
+      eCtx.save();
+      eCtx.translate(rx, ry);
+      eCtx.rotate(a + Math.PI / 2);
+      eCtx.strokeStyle = '#e6e6e6';
+      eCtx.lineWidth = 2.8;
+      eCtx.beginPath();
+      eCtx.moveTo(-8, 6);
+      eCtx.lineTo(0, -6);
+      eCtx.lineTo(8, 6);
+      eCtx.stroke();
+      eCtx.restore();
+    }
+  };
+  drawChevronStamp(0);
+  drawChevronStamp(Math.PI);
+
+  // 4 triangular tread-wear indicator (TWI) pointers toward shoulder blocks
+  for (let t = 0; t < 4; t++) {
+    const a = (t / 4) * Math.PI * 2 + Math.PI * 0.25;
+    const rx = half + Math.cos(a) * 0.892 * half;
+    const ry = half + Math.sin(a) * 0.892 * half;
+    eCtx.save();
+    eCtx.translate(rx, ry);
+    eCtx.rotate(a + Math.PI / 2);
+    eCtx.fillStyle = '#d4d4d4';
+    eCtx.beginPath();
+    eCtx.moveTo(0, -8);
+    eCtx.lineTo(-5.5, 4);
+    eCtx.lineTo(5.5, 4);
+    eCtx.closePath();
+    eCtx.fill();
+    eCtx.restore();
+  }
+
+  // Mold-vent nubs around upper sidewall
+  eCtx.fillStyle = '#b4b4b4';
+  for (let n = 0; n < 24; n++) {
+    const a = (n / 24) * Math.PI * 2 + 0.04;
+    const rx = half + Math.cos(a) * 0.908 * half;
+    const ry = half + Math.sin(a) * 0.908 * half;
+    eCtx.beginPath();
+    eCtx.arc(rx, ry, 1.8, 0, Math.PI * 2);
+    eCtx.fill();
+  }
+
+  const embossPixels = eCtx.getImageData(0, 0, size, size).data;
+  const embossField = new Float32Array(size * size);
+  for (let i = 0; i < size * size; i++) {
+    embossField[i] = embossPixels[i * 4] / 255;
+  }
+
+  // 2) Synthesize PBR maps from radial rubber geometry + emboss heightfield
+  const { canvas, ctx } = createCanvas(size);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const heights = new Float32Array(size * size);
+  const roughField = new Float32Array(size * size);
+  const aoField = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    const ny = (y / (size - 1)) * 2 - 1;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / (size - 1)) * 2 - 1;
+      const i = y * size + x;
+      const idx = i * 4;
+
+      const r = Math.hypot(nx, ny);
+      const ang = Math.atan2(ny, nx);
+      const emb = embossField[i];
+
+      // Subtle micro grain (fast hash, no tileable FBM overhead on 512px)
+      const grain = seededHash2D(x, y, 5407) - 0.5;
+      const smoothMold = valueNoise2D(nx * 14 + 3.1, ny * 14 - 2.4, 5431) - 0.5;
+
+      let baseR = 27;
+      let baseG = 29;
+      let baseB = 32;
+      let h = 0.50 + smoothMold * 0.025 + grain * 0.018;
+      let rough = 0.60 + smoothMold * 0.04 + grain * 0.02;
+      let ao = 0.94;
+
+      if (r < 0.555) {
+        // Inner bead cutout cavity shadow
+        baseR = 12;
+        baseG = 13;
+        baseB = 15;
+        h = 0.08;
+        rough = 0.90;
+        ao = 0.28;
+      } else if (r < 0.618) {
+        // Rim-protector lip contour & recessed crease
+        const lipArch = Math.sin(((r - 0.555) / 0.063) * Math.PI);
+        baseR = 26 + lipArch * 5;
+        baseG = 28 + lipArch * 5;
+        baseB = 31 + lipArch * 5;
+        h = 0.42 + lipArch * 0.30;
+        rough = lerp(0.66, 0.56, lipArch);
+        const crease = 1 - smoothstep(0.0, 0.012, Math.abs(r - 0.615));
+        ao = 0.92 - crease * 0.34;
+        h -= crease * 0.14;
+      } else if (r <= 0.878) {
+        // Main sidewall band with subtle velvet-touch micro-serrated side arcs
+        const arcMask =
+          smoothstep(0.684, 0.700, r) *
+          (1 - smoothstep(0.836, 0.852, r)) *
+          smoothstep(0.28, 0.44, Math.abs(Math.sin(ang * 2.0)));
+        // Fine radial mold-line seams every 15 degrees
+        const moldPhase = Math.abs((((ang + Math.PI) / (Math.PI * 2)) * 24) % 1 - 0.5);
+        const moldLine = 1 - smoothstep(0.008, 0.024, moldPhase);
+
+        const velvet = arcMask * (0.5 + 0.5 * Math.sin(ang * 240.0 + r * 40.0));
+        const tonal = 27.5 + smoothMold * 3.0 + grain * 2.0 - velvet * 4.0;
+        baseR = tonal;
+        baseG = tonal + 1.2;
+        baseB = tonal + 3.0;
+
+        h += moldLine * 0.032 - velvet * 0.045;
+        // Satin-matte vulcanized sidewall rubber (0.56..0.66)
+        rough = clamp01(0.59 + velvet * 0.07 + smoothMold * 0.03 - moldLine * 0.02);
+        ao = 0.95 - velvet * 0.08;
+      } else if (r <= 0.985) {
+        // Molded shoulder buttress blocks linking into tire tread
+        const shT = (r - 0.878) / 0.107;
+        const blockAng = (((ang + Math.PI) / (Math.PI * 2)) * 36) % 1;
+        const lugEdge = Math.min(blockAng, 1 - blockAng);
+        const lug = smoothstep(0.08, 0.17, lugEdge);
+        const stepDark = lerp(0.72, 1.0, lug);
+        const tonal = (26 + shT * 3 + smoothMold * 3) * stepDark;
+        baseR = tonal;
+        baseG = tonal + 1;
+        baseB = tonal + 2.5;
+        h = 0.40 + lug * 0.28 + (1 - shT) * 0.06;
+        rough = lerp(0.76, 0.62, lug);
+        ao = lerp(0.58, 0.96, lug);
+      } else {
+        // Outer transition edge uniform matte rubber
+        baseR = 26;
+        baseG = 28;
+        baseB = 31;
+        h = 0.52;
+        rough = 0.82;
+        ao = 0.86;
+      }
+
+      // Compute tight micro-AO halo around raised embossed letters & ribs
+      if (emb < 0.85 && x >= 2 && x < size - 2 && y >= 2 && y < size - 2) {
+        const nbMax = Math.max(
+          embossField[i - 2],
+          embossField[i + 2],
+          embossField[i - size * 2],
+          embossField[i + size * 2]
+        );
+        const edgeHalo = Math.max(0, nbMax - emb);
+        if (edgeHalo > 0.08) {
+          ao *= 1 - clamp01(edgeHalo) * 0.36;
+          baseR -= edgeHalo * 4.5;
+          baseG -= edgeHalo * 4.5;
+          baseB -= edgeHalo * 4.5;
+        }
+      }
+
+      // Apply raised embossed typography & ribs cleanly across albedo, height, roughness, and AO
+      if (emb > 0.01) {
+        baseR = lerp(baseR, 44, emb * 0.88);
+        baseG = lerp(baseG, 46, emb * 0.88);
+        baseB = lerp(baseB, 49, emb * 0.88);
+        h += emb * 0.42;
+        rough = lerp(rough, 0.50, emb * 0.82); // slight satin crest sheen catches grazing sun
+        ao = lerp(ao, 1.0, emb * 0.65);
+      }
+
+      writePixel(data, idx, baseR, baseG, baseB, 255);
+      heights[i] = clamp01(h);
+      roughField[i] = clamp01(rough);
+      aoField[i] = clamp01(ao);
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  const swNormal = createNormalMapFromHeight(heights, size, 3.6);
+  swNormal.wrapS = THREE.ClampToEdgeWrapping;
+  swNormal.wrapT = THREE.ClampToEdgeWrapping;
+
+  tireSidewallCache = {
+    map: makeCanvasTexture(canvas, true, THREE.ClampToEdgeWrapping, 8),
+    normalMap: swNormal,
+    roughnessMap: makeGrayscaleTextureFromField(roughField, size, THREE.ClampToEdgeWrapping, 8),
+    aoMap: makeGrayscaleTextureFromField(aoField, size, THREE.ClampToEdgeWrapping, 8, 0)
+  };
+  return tireSidewallCache;
 }
 
 /**
@@ -1603,15 +2102,16 @@ export function createDaytimeEnvMap(
   renderer: THREE.WebGLRenderer,
   opts: DaytimeEnvOptions
 ): THREE.Texture {
-  const res = Math.min(512, Math.max(64, Math.round(opts.size ?? 128)));
-  const sunDir = (opts.sunDir ? opts.sunDir.clone() : new THREE.Vector3(0.45, 0.62, -0.64)).normalize();
+  const res = Math.min(512, Math.max(64, Math.round(opts.size ?? 256)));
+  const rawSun = opts.sunDir ? opts.sunDir.clone() : new THREE.Vector3(0.45, 0.62, -0.64);
+  const sunDir = rawSun.lengthSq() > 1e-6 ? rawSun.normalize() : new THREE.Vector3(0.45, 0.62, -0.64).normalize();
   const skyTopCol = new THREE.Color(opts.skyTop);
   const skyHorizonCol = new THREE.Color(opts.skyHorizon);
   const groundCol = new THREE.Color(opts.groundColor);
   const sunCol = new THREE.Color(opts.sunColor ?? 0xfff5dc);
 
   const envScene = new THREE.Scene();
-  const skyGeo = new THREE.SphereGeometry(20, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(20, 48, 32);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -1626,7 +2126,7 @@ export function createDaytimeEnvMap(
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
-        vDir = normalize( position );
+        vDir = position;
         gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
       }
     `,
@@ -1638,9 +2138,13 @@ export function createDaytimeEnvMap(
       uniform vec3 uSunDir;
       varying vec3 vDir;
 
+      // Sin-free precision hash for artifact-free HDR cloud & ridge generation
       float _envHash( vec2 p ) {
-        return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+        vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+        p3 += dot( p3, p3.yzx + 33.33 );
+        return fract( ( p3.x + p3.y ) * p3.z );
       }
+
       float _envNoise( vec2 p ) {
         vec2 i = floor( p );
         vec2 f = fract( p );
@@ -1652,52 +2156,116 @@ export function createDaytimeEnvMap(
         );
       }
 
+      float _envFbm( vec2 p ) {
+        float sum = 0.0;
+        float amp = 0.5;
+        mat2 rot = mat2( 0.80, -0.60, 0.60, 0.80 );
+        for ( int i = 0; i < 4; i ++ ) {
+          sum += _envNoise( p ) * amp;
+          p = rot * p * 2.04 + vec2( 7.3, -4.1 );
+          amp *= 0.5;
+        }
+        return sum;
+      }
+
       void main() {
-        vec3 d = normalize( vDir );
+        vec3 d = length( vDir ) > 1e-5 ? normalize( vDir ) : vec3( 0.0, 1.0, 0.0 );
+        vec3 sDir = length( uSunDir ) > 1e-5 ? normalize( uSunDir ) : normalize( vec3( 0.45, 0.62, -0.64 ) );
         float h = d.y;
-        float sunAmt = max( dot( d, normalize( uSunDir ) ), 0.0 );
+        float sunAmt = clamp( dot( d, sDir ), 0.0, 1.0 );
+
+        // Pole-safe azimuth for seamless 360-degree mountain & coastal horizon strips
+        float az = atan( d.z, abs( d.x ) + abs( d.z ) < 1e-5 ? 1e-5 : d.x );
+        float sAz = atan( sDir.z, abs( sDir.x ) + abs( sDir.z ) < 1e-5 ? 1e-5 : sDir.x );
+        float azCos = cos( az - sAz );
+        float mieHoriz = pow( max( azCos * 0.5 + 0.5, 0.0001 ), 4.0 );
 
         vec3 col;
         if ( h >= 0.0 ) {
-          float skyGrad = pow( clamp( h, 0.0001, 1.0 ), 0.52 );
-          col = mix( uSkyHorizon * 1.15, uSkyTop * 0.96, skyGrad );
+          // 1) Rayleigh zenith-to-horizon scatter with deep cerulean crown + sunlit Mie horizon glow
+          float zenithT = pow( clamp( h, 0.0001, 1.0 ), 0.46 );
+          vec3 deepZenith = uSkyTop * vec3( 0.86, 0.94, 1.12 );
+          vec3 warmHorizon = mix( uSkyHorizon * 1.06, uSunColor * 1.16, mieHoriz * 0.34 );
+          col = mix( warmHorizon, deepZenith, zenithT );
 
-          // Crisp sunlit cloud bands for rich automotive clearcoat reflection streaks
-          vec2 cuv = d.xz / ( h + 0.22 ) * 1.45;
-          float c1 = _envNoise( cuv );
-          float c2 = _envNoise( cuv * 2.3 + vec2( 4.2, 1.7 ) );
-          float clouds = smoothstep( 0.50, 0.80, c1 * 0.65 + c2 * 0.35 ) * smoothstep( 0.03, 0.22, h ) * ( 1.0 - smoothstep( 0.65, 0.96, h ) );
-          vec3 cloudCol = mix( uSkyHorizon * 1.25, uSunColor * 1.65, 0.35 + 0.45 * sunAmt );
-          col = mix( col, cloudCol, clouds * 0.55 );
+          // Crisp Mie forward-scattering golden atmosphere around solar azimuth
+          col += uSunColor * pow( max( sunAmt, 0.0001 ), 9.0 ) * 0.42;
+          col += uSunColor * pow( max( sunAmt, 0.0001 ), 48.0 ) * 0.85;
 
-          // Distant coastal mountain silhouette ridge along horizon (guard atan(0,0) at exact pole!)
-          float az = atan( d.z, abs( d.x ) + abs( d.z ) < 0.0001 ? 0.0001 : d.x );
-          float ridge = 0.045 + 0.035 * sin( az * 3.0 + 0.5 ) + 0.022 * sin( az * 7.0 - 1.1 ) + 0.012 * cos( az * 13.0 );
-          if ( h < ridge ) {
-            vec3 mtn = mix( uGroundColor * 0.58, uSkyHorizon * 0.82, 0.58 );
-            col = mix( mtn, col, smoothstep( ridge - 0.012, ridge, h ) );
+          // 2) Multi-layered sculpted volumetric sunlit cumulus clouds + wispy cirrus ribbons
+          vec2 cirrusUv = d.xz / ( h + 0.14 ) * vec2( 0.85, 2.15 );
+          float cirrus = smoothstep( 0.56, 0.86, _envFbm( cirrusUv + vec2( 2.4, -1.3 ) ) );
+          float cirrusMask = cirrus * smoothstep( 0.05, 0.25, h ) * ( 1.0 - smoothstep( 0.72, 0.98, h ) );
+          col = mix( col, mix( uSkyHorizon * 1.28, uSunColor * 1.55, 0.45 * sunAmt ), cirrusMask * 0.36 );
+
+          vec2 cuv = d.xz / ( h + 0.18 ) * 1.32;
+          float cBase = _envFbm( cuv );
+          float cDetail = _envFbm( cuv * 2.15 + vec2( 4.2, -2.1 ) );
+          float cDensity = smoothstep( 0.47, 0.74, cBase * 0.72 + cDetail * 0.28 );
+          // Directional self-shadowing offset toward sun creates sunlit white tops + cool blue-grey undersides
+          vec2 sStep = sDir.xz / max( length( sDir.xz ), 0.12 ) * 0.22;
+          float cTowardSun = _envFbm( cuv + sStep );
+          float cLit = clamp( 0.58 + ( cBase - cTowardSun ) * 2.8 + sunAmt * 0.35 + h * 0.25, 0.0, 1.0 );
+          vec3 cloudShadow = mix( uSkyTop * 0.46, vec3( 0.34, 0.42, 0.54 ), 0.58 );
+          vec3 cloudTop = mix( vec3( 1.28, 1.32, 1.38 ), uSunColor * 1.92, 0.38 + 0.48 * sunAmt );
+          vec3 cloudCol = mix( cloudShadow, cloudTop, smoothstep( 0.18, 0.86, cLit ) );
+          float cloudFade = smoothstep( 0.035, 0.17, h ) * ( 1.0 - smoothstep( 0.78, 0.99, h ) * 0.38 );
+          col = mix( col, cloudCol, cDensity * cloudFade * 0.82 );
+
+          // 3) HDR solar corona & crisp sun disc for razor-sharp clearcoat specular pinpoints
+          col += uSunColor * pow( max( sunAmt, 0.0001 ), 120.0 ) * 1.55;
+          col += uSunColor * smoothstep( 0.9968, 0.9992, sunAmt ) * 5.2;
+
+          // 4) Layered coastal-mountain ridge silhouettes along horizon (creates photographic door contrast!)
+          float coastOpen = smoothstep( 0.15, 0.65, sin( az - 0.55 ) );
+          float ridgeFar = ( 0.068 + 0.032 * sin( az * 2.0 + 0.8 ) + 0.018 * sin( az * 5.0 - 0.6 ) + 0.012 * _envNoise( vec2( az * 4.5, 1.7 ) ) ) * ( 1.0 - coastOpen * 0.78 );
+          float ridgeNear = ( 0.034 + 0.018 * sin( az * 3.0 - 1.2 ) + 0.012 * cos( az * 9.0 + 0.4 ) + 0.009 * _envNoise( vec2( az * 8.5, 5.2 ) ) ) * ( 1.0 - coastOpen * 0.86 );
+
+          if ( h < ridgeFar ) {
+            vec3 farMtn = mix( uSkyTop * 0.30, uSkyHorizon * 0.68, 0.52 );
+            col = mix( farMtn, col, smoothstep( ridgeFar - 0.010, ridgeFar + 0.004, h ) );
+          }
+          if ( h < ridgeNear ) {
+            vec3 nearMtn = mix( uGroundColor * 0.30, vec3( 0.12, 0.16, 0.21 ), 0.55 );
+            float rimLit = smoothstep( ridgeNear - 0.012, ridgeNear, h ) * mieHoriz;
+            nearMtn += uSunColor * rimLit * 0.18;
+            col = mix( nearMtn, col, smoothstep( ridgeNear - 0.006, ridgeNear + 0.002, h ) );
           }
 
-          // HDR Mie scattering glow & intense sun disk specular glint
-          col += uSunColor * pow( max( sunAmt, 0.0001 ), 14.0 ) * 0.55;
-          col += uSunColor * smoothstep( 0.9945, 0.9988, sunAmt ) * 4.8;
+          // Sunlit coastal ocean horizon glint inside the open bay sector
+          if ( h < 0.016 && coastOpen > 0.05 ) {
+            vec3 seaStrip = mix( vec3( 0.05, 0.24, 0.40 ), vec3( 0.18, 0.52, 0.68 ), mieHoriz * 0.55 );
+            seaStrip += uSunColor * pow( max( azCos * 0.5 + 0.5, 0.0001 ), 42.0 ) * 0.95;
+            col = mix( col, seaStrip, coastOpen * ( 1.0 - smoothstep( 0.003, 0.016, h ) ) * 0.78 );
+          }
         } else {
-          // Ground bounce + subtle asphalt road ribbon below vehicle for realistic under-side reflections
-          float gGrad = clamp( -h * 3.2, 0.0, 1.0 );
-          vec3 ground = mix( uSkyHorizon * 0.55, uGroundColor * 0.48, gGrad );
-          float roadBand = ( 1.0 - smoothstep( 0.14, 0.24, abs( d.x ) ) ) * smoothstep( -0.02, -0.18, h );
-          vec3 asphalt = vec3( 0.045, 0.050, 0.058 );
-          col = mix( ground, asphalt, roadBand * 0.82 );
-          // Faint turquoise sea glint away from road
-          float seaSide = smoothstep( 0.25, 0.65, d.x ) * ( 1.0 - smoothstep( 0.0, 0.35, -h ) );
-          col = mix( col, vec3( 0.06, 0.24, 0.36 ), seaSide * 0.45 );
+          // 5) Below-horizon: crisp dark-slate asphalt ground bounce + coastal ocean mirror strip
+          float gGrad = clamp( -h * 2.8, 0.0, 1.0 );
+          vec3 darkGround = mix( uGroundColor * 0.26, uGroundColor * 0.12, gGrad );
+          float coastOpen = smoothstep( 0.15, 0.65, sin( az - 0.55 ) );
+          vec3 oceanRefl = mix( vec3( 0.06, 0.25, 0.40 ), vec3( 0.02, 0.09, 0.16 ), clamp( -h * 2.2, 0.0, 1.0 ) );
+          oceanRefl += uSunColor * pow( max( azCos * 0.5 + 0.5, 0.0001 ), 36.0 ) * exp( -abs( h ) * 14.0 ) * 0.85;
+
+          // Warm dark-slate highway asphalt ribbon running directly beneath the car
+          float roadBand = ( 1.0 - smoothstep( 0.18, 0.34, abs( d.x ) ) ) * smoothstep( -0.015, -0.14, h );
+          vec3 asphalt = vec3( 0.038, 0.042, 0.049 );
+          col = mix( darkGround, oceanRefl, coastOpen * ( 1.0 - smoothstep( 0.0, 0.45, -h ) ) * 0.72 );
+          col = mix( col, asphalt, roadBand * 0.85 );
+
+          // Crisp sunlit horizon reflection lip right below h = 0 for authentic automotive photography contrast
+          float subRim = exp( -abs( h ) * 42.0 );
+          col = mix( col, mix( uSkyHorizon * 0.42, uSunColor * 0.52, mieHoriz * 0.4 ), subRim * 0.48 );
         }
 
-        // Bright horizon rim band wraps clearcoat bodywork dramatically
-        float hBand = exp( -abs( h ) * 16.0 );
-        col = mix( col, uSkyHorizon * 1.32, hBand * 0.34 );
+        // Crisp photographic bright-to-dark horizon reflection band across car doors & fenders
+        float hGlow = exp( -abs( max( h, 0.0 ) - 0.028 ) * 22.0 ) * smoothstep( -0.008, 0.012, h );
+        col = mix( col, mix( uSkyHorizon * 1.38, uSunColor * 1.50, mieHoriz * 0.42 ), hGlow * 0.38 );
 
-        gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 6.0 ) ), 1.0 );
+        // Final NaN/Inf safety clamp before CubeCamera -> PMREMGenerator
+        if ( !( col.r >= 0.0 ) || !( col.g >= 0.0 ) || !( col.b >= 0.0 ) ) {
+          col = vec3( 0.18, 0.28, 0.42 );
+        }
+        gl_FragColor = vec4( clamp( col, vec3( 0.0 ), vec3( 8.0 ) ), 1.0 );
       }
     `
   });
@@ -1927,6 +2495,167 @@ if ( uApexFresnelIntensity > 0.001 ) {
   float _apexSkyBias = smoothstep( -0.35, 0.65, dot( geometryNormal, normalize( vApexUpView ) ) );
   float _apexRim = _apexFres * ( 0.35 + 0.65 * _apexSkyBias ) * uApexFresnelIntensity;
   reflectedLight.indirectSpecular += uApexFresnelColor * _apexRim;
+}`
+      );
+  });
+}
+
+export interface AutomotiveCarPaintOptions {
+  flopStrength?: number;
+  flakeStrength?: number;
+  enabled?: boolean;
+}
+
+/**
+ * Adds a genuine 3-layer automotive paint shader via `chainMaterialShader` (fully composable
+ * with `applyAutomotiveFresnel`), leaving the outer `clearcoat` lacquer glass-smooth:
+ *  - **Flop Angle Shift**: grazing angles (`1 - N·V`) deepen and enrich base coat hue/saturation
+ *    via Beer–Lambert path absorption while sun-facing crowns lift cleanly.
+ *  - **Micro Metallic Flake Sparkle**: high-frequency object-space platelet glints strictly gated
+ *    inside the sunlit specular cone (zero noise in shadow) and smoothly distance-faded to prevent shimmer.
+ * Pair gloss/metallic/pearl builds with `clearcoat: 1.0, clearcoatRoughness: 0.03` for crisp lacquer.
+ */
+export function applyAutomotiveCarPaint(
+  mat: THREE.MeshPhysicalMaterial,
+  options?: AutomotiveCarPaintOptions
+): void {
+  const enabled = options?.enabled ?? true;
+  const flopStrength = options?.flopStrength ?? 0.65;
+  const flakeStrength = options?.flakeStrength ?? 0.42;
+
+  const ud = mat.userData as ApexShaderUserData;
+  if (!ud.__apexCarPaintUniforms) {
+    ud.__apexCarPaintUniforms = {
+      uApexPaintFlop: { value: flopStrength },
+      uApexPaintFlake: { value: flakeStrength },
+      uApexPaintEnabled: { value: enabled ? 1.0 : 0.0 }
+    };
+  } else {
+    ud.__apexCarPaintUniforms.uApexPaintFlop.value = flopStrength;
+    ud.__apexCarPaintUniforms.uApexPaintFlake.value = flakeStrength;
+    ud.__apexCarPaintUniforms.uApexPaintEnabled.value = enabled ? 1.0 : 0.0;
+  }
+
+  if (!enabled) return;
+
+  chainMaterialShader(mat, 'apex_automotive_car_paint_v1', (shader) => {
+    const uniforms = ud.__apexCarPaintUniforms!;
+    shader.uniforms.uApexPaintFlop = uniforms.uApexPaintFlop;
+    shader.uniforms.uApexPaintFlake = uniforms.uApexPaintFlake;
+    shader.uniforms.uApexPaintEnabled = uniforms.uApexPaintEnabled;
+
+    injectWorldPosVarying(shader, 'vApexPaintWorldPos');
+
+    if (!shader.vertexShader.includes('varying vec3 vApexPaintObjPos;')) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nvarying vec3 vApexPaintObjPos;`
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>\nvApexPaintObjPos = transformed;`
+        );
+    }
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uApexPaintFlop;
+uniform float uApexPaintFlake;
+uniform float uApexPaintEnabled;
+varying vec3 vApexPaintObjPos;
+varying vec3 vApexPaintWorldPos;
+
+vec3 _apxPaintHash33( vec3 p3 ) {
+  p3 = fract( p3 * vec3( 0.1031, 0.1030, 0.0973 ) );
+  p3 += dot( p3, p3.yxz + 33.33 );
+  return fract( ( p3.xxy + p3.yxx ) * p3.zyx );
+}`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+if ( uApexPaintEnabled > 0.001 ) {
+  float _apxLenN = length( geometryNormal );
+  vec3 _apxN = _apxLenN > 1e-5 ? geometryNormal / _apxLenN : vec3( 0.0, 0.0, 1.0 );
+  float _apxLenV = length( geometryViewDir );
+  vec3 _apxV = _apxLenV > 1e-5 ? geometryViewDir / _apxLenV : vec3( 0.0, 0.0, 1.0 );
+  float _apxNdV = clamp( dot( _apxN, _apxV ), 0.0, 1.0 );
+
+  // Layer 1 & 2: Flop Angle Shift (Beer–Lambert absorption enriches base hue & depth at grazing angles)
+  vec3 _apxBase = clamp( diffuseColor.rgb, vec3( 0.0001 ), vec3( 1.0 ) );
+  float _apxMaxC = max( _apxBase.r, max( _apxBase.g, _apxBase.b ) );
+  float _apxMinC = min( _apxBase.r, min( _apxBase.g, _apxBase.b ) );
+  float _apxSat = clamp( _apxMaxC - _apxMinC, 0.0, 1.0 );
+  float _apxFlop = pow( clamp( 1.0 - _apxNdV, 0.0001, 1.0 ), 2.2 ) * clamp( uApexPaintFlop, 0.0, 1.5 );
+
+  vec3 _apxFlopExp = vec3( 1.0 + _apxFlop * ( 0.44 + _apxSat * 0.72 ) );
+  vec3 _apxFlopMul = clamp( pow( _apxBase, _apxFlopExp ) / max( _apxBase, vec3( 0.015 ) ), vec3( 0.34 ), vec3( 1.06 ) );
+  // Subtle cool sky travel in tinted base coat near silhouettes without tainting outer clearcoat
+  _apxFlopMul = mix( _apxFlopMul, _apxFlopMul * vec3( 0.90, 0.95, 1.06 ), clamp( _apxFlop * 0.32, 0.0, 0.38 ) );
+
+  float _apxFaceLift = 1.0;
+#if ( NUM_DIR_LIGHTS > 0 )
+  float _apxLenL = length( directionalLights[ 0 ].direction );
+  vec3 _apxL = _apxLenL > 1e-5 ? directionalLights[ 0 ].direction / _apxLenL : vec3( 0.0, 1.0, 0.0 );
+  float _apxNdL = clamp( dot( _apxN, _apxL ), 0.0, 1.0 );
+  _apxFaceLift = 1.0 + pow( max( _apxNdV, 0.0001 ), 1.4 ) * _apxNdL * 0.22 * clamp( uApexPaintFlop, 0.0, 1.5 );
+#endif
+
+  vec3 _apxBaseShift = _apxFlopMul * _apxFaceLift;
+  reflectedLight.directDiffuse *= _apxBaseShift;
+  reflectedLight.indirectDiffuse *= _apxFlopMul;
+  reflectedLight.indirectSpecular *= mix( vec3( 1.0 ), _apxFlopMul, 0.38 );
+
+  // Layer 3: Object-space micro metallic flake sparkle (strictly sun-cone & shadow-gated, distance-faded)
+#if ( NUM_DIR_LIGHTS > 0 )
+  if ( uApexPaintFlake > 0.001 ) {
+    float _apxDirectLum = dot( reflectedLight.directSpecular, vec3( 0.2126, 0.7152, 0.0722 ) ) * 1.45
+                        + dot( reflectedLight.directDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) ) * 0.35;
+    float _apxSunGate = smoothstep( 0.015, 0.22, _apxDirectLum );
+    float _apxCamDist = length( vApexPaintWorldPos - cameraPosition );
+    float _apxMidFade = 1.0 - smoothstep( 6.0, 26.0, _apxCamDist );
+    float _apxNearFade = 1.0 - smoothstep( 2.8, 12.0, _apxCamDist );
+
+    if ( _apxSunGate > 0.002 && _apxMidFade > 0.002 ) {
+      vec3 _apxHraw = _apxL + _apxV;
+      float _apxLenH = length( _apxHraw );
+      vec3 _apxH = _apxLenH > 1e-5 ? _apxHraw / _apxLenH : _apxN;
+      float _apxSpecCone = pow( clamp( dot( _apxN, _apxH ), 0.0001, 1.0 ), 8.5 );
+
+      if ( _apxSpecCone > 0.004 ) {
+        vec3 _apxUpRef = abs( _apxN.y ) < 0.92 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 );
+        vec3 _apxTraw = cross( _apxUpRef, _apxN );
+        float _apxLenT = length( _apxTraw );
+        vec3 _apxT = _apxLenT > 1e-5 ? _apxTraw / _apxLenT : vec3( 1.0, 0.0, 0.0 );
+        vec3 _apxB = cross( _apxN, _apxT );
+
+        // Primary metallic platelet grid (object-space so flakes stay locked to moving bodywork)
+        vec3 _apxR1 = _apxPaintHash33( floor( vApexPaintObjPos * 92.0 ) ) * 2.0 - 1.0;
+        vec3 _apxFn1raw = _apxN + ( _apxT * _apxR1.x + _apxB * _apxR1.y ) * 0.24;
+        vec3 _apxFn1 = length( _apxFn1raw ) > 1e-5 ? normalize( _apxFn1raw ) : _apxN;
+        float _apxG1 = pow( clamp( dot( _apxFn1, _apxH ), 0.0001, 1.0 ), 42.0 ) * step( 0.42, _apxR1.z * 0.5 + 0.5 ) * _apxMidFade;
+
+        // Secondary finer showroom sparkle layer faded out before chase-cam aliasing occurs
+        float _apxG2 = 0.0;
+        if ( _apxNearFade > 0.004 ) {
+          vec3 _apxR2 = _apxPaintHash33( floor( vApexPaintObjPos * 205.0 + vec3( 13.7, 7.3, 29.1 ) ) ) * 2.0 - 1.0;
+          vec3 _apxFn2raw = _apxN + ( _apxT * _apxR2.x + _apxB * _apxR2.y ) * 0.28;
+          vec3 _apxFn2 = length( _apxFn2raw ) > 1e-5 ? normalize( _apxFn2raw ) : _apxN;
+          _apxG2 = pow( clamp( dot( _apxFn2, _apxH ), 0.0001, 1.0 ), 54.0 ) * step( 0.56, _apxR2.z * 0.5 + 0.5 ) * _apxNearFade;
+        }
+
+        vec3 _apxFlakeTint = mix( vec3( 1.0 ), _apxBase / max( _apxMaxC, 0.12 ), 0.44 );
+        vec3 _apxFlakeAdd = _apxFlakeTint * directionalLights[ 0 ].color * ( _apxG1 * 0.72 + _apxG2 * 0.95 ) * _apxSpecCone * _apxSunGate * clamp( uApexPaintFlake, 0.0, 2.0 ) * uApexPaintEnabled;
+        if ( _apxFlakeAdd.r >= 0.0 && _apxFlakeAdd.g >= 0.0 && _apxFlakeAdd.b >= 0.0 ) {
+          reflectedLight.directSpecular += clamp( _apxFlakeAdd, vec3( 0.0 ), vec3( 1.15 ) );
+        }
+      }
+    }
+  }
+#endif
 }`
       );
   });
@@ -2358,6 +3087,7 @@ export function createPostPipeline(
     },
     dispose(): void {
       disposeComposer();
+      renderer.info.autoReset = true;
     }
   };
 }

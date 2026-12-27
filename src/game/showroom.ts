@@ -307,41 +307,63 @@ function createBarkTexture(res: LocalResources): THREE.CanvasTexture {
 }
 
 function createPineCrownGeometry(res: LocalResources): THREE.BufferGeometry {
-  const tiers = [
-    { r: 2.35, h: 3.4, y: 2.6, rot: 0.0, shade: 0.80 },
-    { r: 1.85, h: 3.1, y: 4.5, rot: 0.72, shade: 0.94 },
-    { r: 1.28, h: 2.8, y: 6.2, rot: 1.44, shade: 1.06 }
-  ];
   const parts: THREE.BufferGeometry[] = [];
-  for (let t = 0; t < tiers.length; t++) {
-    const spec = tiers[t];
-    const cone = new THREE.ConeGeometry(spec.r, spec.h, 9, 2);
-    const pAttr = cone.attributes.position as THREE.BufferAttribute;
+  const clusters: Array<{
+    x: number;
+    y: number;
+    z: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    rotY: number;
+    tilt: number;
+    shade: number;
+    seed: number;
+  }> = [
+    // Lower wide drooping bough whorl (proportional to showroom trunks)
+    { x: 0.85, y: 2.35, z: 0.2, rx: 1.72, ry: 0.72, rz: 1.45, rotY: 0.2, tilt: 0.14, shade: 0.74, seed: 11 },
+    { x: -0.74, y: 2.52, z: 0.58, rx: 1.62, ry: 0.68, rz: 1.35, rotY: 2.2, tilt: 0.12, shade: 0.77, seed: 23 },
+    { x: -0.14, y: 2.75, z: -0.84, rx: 1.65, ry: 0.70, rz: 1.40, rotY: 4.3, tilt: 0.15, shade: 0.75, seed: 37 },
+    // Mid-crown asymmetric lateral boughs
+    { x: 0.52, y: 3.92, z: -0.55, rx: 1.45, ry: 0.74, rz: 1.25, rotY: 1.0, tilt: 0.08, shade: 0.90, seed: 53 },
+    { x: -0.56, y: 4.18, z: 0.36, rx: 1.38, ry: 0.72, rz: 1.18, rotY: 3.4, tilt: 0.09, shade: 0.93, seed: 67 },
+    { x: 0.12, y: 4.60, z: 0.46, rx: 1.22, ry: 0.70, rz: 1.08, rotY: 5.1, tilt: 0.06, shade: 0.99, seed: 83 },
+    // Sunlit asymmetric upper needle tuft
+    { x: 0.06, y: 5.65, z: -0.05, rx: 1.12, ry: 1.02, rz: 1.04, rotY: 0.6, tilt: 0.03, shade: 1.09, seed: 97 }
+  ];
+
+  for (const cl of clusters) {
+    const geo = new THREE.IcosahedronGeometry(1.0, 1);
+    const pAttr = geo.attributes.position as THREE.BufferAttribute;
     const cols = new Float32Array(pAttr.count * 3);
     for (let i = 0; i < pAttr.count; i++) {
       let x = pAttr.getX(i);
       let y = pAttr.getY(i);
       let z = pAttr.getZ(i);
-      const ny = (y + spec.h * 0.5) / spec.h;
-      const rad = Math.hypot(x, z);
-      if (rad > 0.02) {
-        const ang = Math.atan2(z, x);
-        const flare = 0.88 + 0.2 * seededHash2D(Math.round((ang + 4) * 5), t * 9 + Math.round(ny * 3), 3917);
-        x *= flare;
-        z *= flare;
-        y -= (1 - ny) * Math.abs(Math.sin(ang * 4 + t * 2)) * 0.16;
-      }
+
+      const ang = Math.atan2(z, x);
+      const lobe = 0.82 + 0.28 * Math.sin(ang * 5.0 + cl.seed) * (1.0 - Math.abs(y) * 0.65);
+      const jitter = 0.88 + 0.26 * fbm2D(x * 1.9 + cl.seed, z * 1.9 + y * 1.3, 2, 4100 + cl.seed * 7);
+      const droop = y < 0 ? Math.hypot(x, z) * -0.18 : 0;
+
+      x *= cl.rx * lobe * jitter;
+      y = (y * cl.ry + droop) * (y < -0.2 ? 0.72 : 1.0);
+      z *= cl.rz * lobe * jitter;
       pAttr.setXYZ(i, x, y, z);
-      const b = spec.shade * (0.7 + 0.4 * ny);
-      cols[i * 3] = Math.min(1.1, b * 0.94);
-      cols[i * 3 + 1] = Math.min(1.15, b * 1.04);
-      cols[i * 3 + 2] = Math.min(1.0, b * 0.86);
+
+      const radialNorm = THREE.MathUtils.clamp(Math.hypot(x / cl.rx, z / cl.rz), 0, 1.2);
+      const topNorm = THREE.MathUtils.clamp((pAttr.getY(i) / cl.ry + 1) * 0.5, 0, 1);
+      const ao = cl.shade * (0.56 + 0.34 * topNorm + 0.16 * radialNorm);
+      cols[i * 3] = Math.min(1.12, ao * (0.88 + 0.12 * topNorm));
+      cols[i * 3 + 1] = Math.min(1.18, ao * 1.05);
+      cols[i * 3 + 2] = Math.min(1.0, ao * (0.82 - 0.08 * topNorm));
     }
-    cone.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    cone.rotateY(spec.rot);
-    cone.translate(0, spec.y, 0);
-    cone.computeVertexNormals();
-    parts.push(cone);
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    geo.rotateZ(cl.tilt);
+    geo.rotateY(cl.rotY);
+    geo.translate(cl.x, cl.y, cl.z);
+    geo.computeVertexNormals();
+    parts.push(geo);
   }
   const merged = mergeSimpleGeometries(parts);
   for (const p of parts) p.dispose();
@@ -357,7 +379,7 @@ function createStratifiedRidgeGeometry(res: LocalResources, seed: number): THREE
   ];
   for (let l = 0; l < tiers.length; l++) {
     const sp = tiers[l];
-    const cyl = new THREE.CylinderGeometry(sp.rx * 0.86, sp.rx, sp.h, 16, 2);
+    const cyl = new THREE.CylinderGeometry(sp.rx * 0.86, sp.rx, sp.h, 18, 2);
     const pAttr = cyl.attributes.position as THREE.BufferAttribute;
     const uvAttr = cyl.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < pAttr.count; i++) {
@@ -368,13 +390,13 @@ function createStratifiedRidgeGeometry(res: LocalResources, seed: number): THREE
       const rad = Math.hypot(x, z);
       if (rad > 0.02) {
         const n = fbm2D(Math.cos(ang) * 2.0 + seed * 3.7, Math.sin(ang) * 2.0 + l * 1.4, 3, 4421 + seed * 19);
-        const step = Math.sin((y + sp.y) * 14) * 0.04;
-        const sr = 0.78 + n * 0.36 + step;
-        pAttr.setXYZ(i, x * sr, y + (n - 0.5) * 0.05, z * (sp.rz / sp.rx) * sr);
+        const step = Math.sin((y + sp.y) * 14) * 0.024;
+        const sr = 0.82 + n * 0.28 + step;
+        pAttr.setXYZ(i, x * sr, y + (n - 0.5) * 0.04, z * (sp.rz / sp.rx) * sr);
       }
       uvAttr.setXY(i, (ang / (Math.PI * 2) + 0.5) * 2.4, (y + sp.y) * 1.4);
     }
-    cyl.translate((seededHash2D(l, seed, 4481) - 0.5) * 0.06, sp.y, 0);
+    cyl.translate((seededHash2D(l, seed, 4481) - 0.5) * 0.05, sp.y, 0);
     cyl.computeVertexNormals();
     parts.push(cyl);
   }
@@ -438,6 +460,10 @@ export class CarShowroom {
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
+  private drawerOpen = false;
+  private drawerOffsetPx = 0;
+  private viewW = 800;
+  private viewH = 500;
 
   constructor(container: HTMLElement, quality?: QualityConfig) {
     this.container = container;
@@ -451,6 +477,8 @@ export class CarShowroom {
     });
     const initW = container.clientWidth || window.innerWidth || 800;
     const initH = container.clientHeight || window.innerHeight || 500;
+    this.viewW = initW;
+    this.viewH = initH;
     this.renderer.setSize(initW, initH);
     this.renderer.domElement.style.touchAction = 'none';
     this.renderer.domElement.style.display = 'block';
@@ -1009,6 +1037,14 @@ export class CarShowroom {
     this.applyPresetSpec(preset, false);
   }
 
+  /**
+   * Smoothly shifts the camera viewport offset so the car stays unobstructed to the left
+   * whenever the right-side customization drawer opens on desktop/tablet screens.
+   */
+  public setDrawerOffset(open: boolean): void {
+    this.drawerOpen = open;
+  }
+
   public setQuality(q: QualityConfig): void {
     if (this.disposed) return;
     this.quality = q;
@@ -1060,7 +1096,14 @@ export class CarShowroom {
     if (this.disposed) return;
     const w = Math.max(2, this.container.clientWidth || window.innerWidth);
     const h = Math.max(2, this.container.clientHeight || window.innerHeight);
+    this.viewW = w;
+    this.viewH = h;
     this.camera.aspect = w / h;
+    if (Math.abs(this.drawerOffsetPx) > 0.5) {
+      this.camera.setViewOffset(w, h, this.drawerOffsetPx, 0, w, h);
+    } else {
+      this.camera.clearViewOffset();
+    }
     this.camera.updateProjectionMatrix();
     this.post.resize(w, h);
   };
@@ -1117,6 +1160,21 @@ export class CarShowroom {
     this.pitch += (this.targetPitch - this.pitch) * lerpRate;
     this.distance += (this.targetDistance - this.distance) * lerpRate;
     this.lookAt.lerp(this.targetLookAt, lerpRate);
+
+    // Smoothly frame car left of the right-side customization drawer (.drawer-panel max 390px)
+    const desiredDrawerPx = this.drawerOpen && this.viewW >= 720
+      ? Math.min(198, this.viewW * 0.165)
+      : 0;
+    if (Math.abs(desiredDrawerPx - this.drawerOffsetPx) > 0.25) {
+      this.drawerOffsetPx += (desiredDrawerPx - this.drawerOffsetPx) * lerpRate;
+      if (Math.abs(this.drawerOffsetPx) > 0.5) {
+        this.camera.setViewOffset(this.viewW, this.viewH, this.drawerOffsetPx, 0, this.viewW, this.viewH);
+      } else {
+        this.drawerOffsetPx = 0;
+        this.camera.clearViewOffset();
+      }
+      this.camera.updateProjectionMatrix();
+    }
 
     const horizDist = this.distance * Math.cos(this.pitch);
     const camX = this.lookAt.x + Math.sin(this.angle) * horizDist;

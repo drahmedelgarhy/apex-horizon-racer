@@ -41,13 +41,79 @@ interface CameraPresetSpec {
   autoOrbit: boolean;
 }
 
-const SKY_TOP = 0x2d74cc;
-const SKY_HORIZON = 0xd6ebfc;
-const FOG_COLOR = 0xc8deef;
+export type ShowroomTimeOfDay = 'sunrise' | 'day' | 'sunset';
+
+interface ShowroomLightingSpec {
+  skyTop: number;
+  skyHorizon: number;
+  fogColor: number;
+  groundColor: number;
+  sunColor: number;
+  sunIntensity: number;
+  sunPos: THREE.Vector3;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  bayFillColor: number;
+  bayFillIntensity: number;
+  sssHex: number;
+  bayLightEmissive: number;
+}
+
 const WATER_COLOR = 0x1576a1;
 const CLIFF_BASE_COLOR = 0x8d674a;
-const SUN_POS = new THREE.Vector3(24, 28, -18);
-const SUN_DIR = SUN_POS.clone().normalize();
+const TOD_LIGHTING: Record<ShowroomTimeOfDay, ShowroomLightingSpec> = {
+  sunrise: {
+    skyTop: 0x3b6cb5,
+    skyHorizon: 0xf7b98f,
+    fogColor: 0xe6c3a8,
+    groundColor: 0x625750,
+    sunColor: 0xffd09c,
+    sunIntensity: 2.45,
+    sunPos: new THREE.Vector3(-42, 11.5, -34),
+    hemiSky: 0xffd8bc,
+    hemiGround: 0x4f565c,
+    hemiIntensity: 0.78,
+    bayFillColor: 0x8bb6e3,
+    bayFillIntensity: 0.52,
+    sssHex: 0xffc878,
+    bayLightEmissive: 1.55
+  },
+  day: {
+    skyTop: 0x2d74cc,
+    skyHorizon: 0xd6ebfc,
+    fogColor: 0xc8deef,
+    groundColor: 0x5c646b,
+    sunColor: 0xfff4dc,
+    sunIntensity: 2.35,
+    sunPos: new THREE.Vector3(24, 28, -18),
+    hemiSky: 0xcfe7ff,
+    hemiGround: 0x626b70,
+    hemiIntensity: 0.92,
+    bayFillColor: 0x9ecbf2,
+    bayFillIntensity: 0.42,
+    sssHex: 0xa7d96c,
+    bayLightEmissive: 1.05
+  },
+  sunset: {
+    skyTop: 0x2c407e,
+    skyHorizon: 0xf5915b,
+    fogColor: 0xd48e76,
+    groundColor: 0x4e4245,
+    sunColor: 0xffa66b,
+    sunIntensity: 2.65,
+    sunPos: new THREE.Vector3(44, 8.5, -32),
+    hemiSky: 0xf2b594,
+    hemiGround: 0x3b4252,
+    hemiIntensity: 0.68,
+    bayFillColor: 0x6d90c8,
+    bayFillIntensity: 0.55,
+    sssHex: 0xffae66,
+    bayLightEmissive: 1.75
+  }
+};
+const FOG_COLOR = TOD_LIGHTING.day.fogColor;
+const SUN_DIR = TOD_LIGHTING.day.sunPos.clone().normalize();
 
 interface LocalResources {
   textures: THREE.Texture[];
@@ -425,7 +491,11 @@ export class CarShowroom {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
+  private bayFill: THREE.DirectionalLight;
+  private bayLightMat: THREE.MeshStandardMaterial;
+  private timeOfDay: ShowroomTimeOfDay = 'day';
   private quality: QualityConfig;
   private perfMonitor: PerformanceMonitor;
   private post: PostPipelineHandle;
@@ -489,18 +559,19 @@ export class CarShowroom {
     this.camera = new THREE.PerspectiveCamera(40, initW / Math.max(1, initH), 0.12, 1600);
 
     // Sunlit coastal daylight rig
-    const hemi = new THREE.HemisphereLight(0xcfe7ff, 0x626b70, 0.92);
-    this.scene.add(hemi);
+    const spec = TOD_LIGHTING[this.timeOfDay];
+    this.hemi = new THREE.HemisphereLight(spec.hemiSky, spec.hemiGround, spec.hemiIntensity);
+    this.scene.add(this.hemi);
 
-    this.sun = new THREE.DirectionalLight(0xfff4dc, 2.35);
-    this.sun.position.copy(SUN_POS);
+    this.sun = new THREE.DirectionalLight(spec.sunColor, spec.sunIntensity);
+    this.sun.position.copy(spec.sunPos);
     configureSunShadow(this.sun, this.quality, 16);
     this.scene.add(this.sun);
 
     // Subtle cool sky bounce fill from opposite bay side
-    const bayFill = new THREE.DirectionalLight(0x9ecbf2, 0.42);
-    bayFill.position.set(-18, 9, 14);
-    this.scene.add(bayFill);
+    this.bayFill = new THREE.DirectionalLight(spec.bayFillColor, spec.bayFillIntensity);
+    this.bayFill.position.set(-18, 9, 14);
+    this.scene.add(this.bayFill);
 
     // Atmosphere & realistic outdoor HDR PMREM reflections
     this.rebuildAtmosphereAndEnv();
@@ -661,12 +732,13 @@ export class CarShowroom {
     pavilion.add(interior);
 
     // Warm recessed ceiling strip lights visible faintly through garage bay glass
-    const bayLightMat = trackMat(this.res, new THREE.MeshStandardMaterial({
+    this.bayLightMat = trackMat(this.res, new THREE.MeshStandardMaterial({
       color: 0xffedd5,
       emissive: 0xfde68a,
-      emissiveIntensity: 1.05,
+      emissiveIntensity: spec.bayLightEmissive,
       roughness: 0.25
     }));
+    const bayLightMat = this.bayLightMat;
     for (const bx of [-8.8, 0, 8.8]) {
       const strip = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(5.2, 0.1, 0.35)), bayLightMat);
       strip.position.set(bx, 4.6, -1.6);
@@ -824,7 +896,8 @@ export class CarShowroom {
     if (this.oceanHandle.material.normalMap) {
       trackTex(this.res, this.oceanHandle.material.normalMap);
     }
-    const oceanGeo = trackGeo(this.res, new THREE.PlaneGeometry(1800, 1400));
+    const oceanSeg = this.quality.preset === 'performance' ? 24 : 48;
+    const oceanGeo = trackGeo(this.res, new THREE.PlaneGeometry(1800, 1400, oceanSeg, oceanSeg));
     oceanGeo.rotateX(-Math.PI / 2);
     const ocean = new THREE.Mesh(oceanGeo, this.oceanHandle.material);
     ocean.position.set(0, -24, -460);
@@ -944,22 +1017,26 @@ export class CarShowroom {
       this.envTex = null;
     }
 
+    const spec = TOD_LIGHTING[this.timeOfDay];
+    const sunDir = spec.sunPos.clone().normalize();
     this.envTex = createDaytimeEnvMap(this.renderer, {
-      skyTop: SKY_TOP,
-      skyHorizon: SKY_HORIZON,
-      groundColor: 0x5c646b,
-      sunColor: 0xfff5dc,
-      sunDir: SUN_DIR,
-      size: this.quality.envMapSize
+      skyTop: spec.skyTop,
+      skyHorizon: spec.skyHorizon,
+      groundColor: spec.groundColor,
+      sunColor: spec.sunColor,
+      sunDir,
+      size: this.quality.envMapSize,
+      timeOfDay: this.timeOfDay
     });
     this.scene.environment = this.envTex;
 
     this.atmosphere = setupAtmosphere(this.scene, {
-      skyTop: SKY_TOP,
-      skyHorizon: SKY_HORIZON,
-      fogColor: FOG_COLOR,
-      sunPos: SUN_POS,
-      quality: this.quality
+      skyTop: spec.skyTop,
+      skyHorizon: spec.skyHorizon,
+      fogColor: spec.fogColor,
+      sunPos: spec.sunPos,
+      quality: this.quality,
+      timeOfDay: this.timeOfDay
     });
   }
 
@@ -1045,16 +1122,54 @@ export class CarShowroom {
     this.drawerOpen = open;
   }
 
+  public setTimeOfDay(tod: ShowroomTimeOfDay): void {
+    if (this.disposed) return;
+    if (this.timeOfDay === tod) return;
+    this.timeOfDay = tod;
+    const spec = TOD_LIGHTING[tod];
+    const sunDir = spec.sunPos.clone().normalize();
+
+    this.hemi.color.setHex(spec.hemiSky);
+    this.hemi.groundColor.setHex(spec.hemiGround);
+    this.hemi.intensity = spec.hemiIntensity;
+
+    this.sun.color.setHex(spec.sunColor);
+    this.sun.intensity = spec.sunIntensity;
+    this.sun.position.copy(spec.sunPos);
+    this.sun.shadow.needsUpdate = true;
+
+    this.bayFill.color.setHex(spec.bayFillColor);
+    this.bayFill.intensity = spec.bayFillIntensity;
+    this.bayLightMat.emissiveIntensity = spec.bayLightEmissive;
+
+    this.rebuildAtmosphereAndEnv();
+    applyFoliageSSS(this.pineLeavesMat, this.quality.foliageSSS, spec.sssHex);
+    applyVolumetricHaze(this.pineLeavesMat, this.quality.volumetricFog, spec.fogColor, sunDir);
+    applyVolumetricHaze(this.ridgeMat, this.quality.volumetricFog, spec.fogColor, sunDir);
+
+    const setLightFn = (this.oceanHandle as unknown as Record<string, unknown>).setLighting;
+    if (typeof setLightFn === 'function') {
+      (setLightFn as (d: THREE.Vector3, c: number, h: number) => void).call(
+        this.oceanHandle,
+        sunDir,
+        spec.sunColor,
+        spec.skyHorizon
+      );
+    }
+  }
+
   public setQuality(q: QualityConfig): void {
     if (this.disposed) return;
     this.quality = q;
     this.perfMonitor.setPreset(q.preset);
+    const spec = TOD_LIGHTING[this.timeOfDay];
+    const sunDir = spec.sunPos.clone().normalize();
     configureSunShadow(this.sun, q, 16);
     this.post.setQuality(q);
     this.rebuildAtmosphereAndEnv();
-    applyFoliageSSS(this.pineLeavesMat, q.foliageSSS, 0xa7d96c);
-    applyVolumetricHaze(this.pineLeavesMat, q.volumetricFog, FOG_COLOR, SUN_DIR);
-    applyVolumetricHaze(this.ridgeMat, q.volumetricFog, FOG_COLOR, SUN_DIR);
+    applyFoliageSSS(this.pineLeavesMat, q.foliageSSS, spec.sssHex);
+    applyVolumetricHaze(this.pineLeavesMat, q.volumetricFog, spec.fogColor, sunDir);
+    applyVolumetricHaze(this.ridgeMat, q.volumetricFog, spec.fogColor, sunDir);
   }
 
   public getRenderer(): THREE.WebGLRenderer {

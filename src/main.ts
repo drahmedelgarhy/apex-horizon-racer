@@ -10,14 +10,18 @@ import {
 } from './firebase';
 import {
   ACCENT_SWATCHES,
+  BUMPER_OPTIONS,
+  CALIPER_SWATCHES,
   CHASSIS_LIST,
   computeCarStats,
   createAICarForPI,
   createStarterCar,
   DIFFUSER_OPTIONS,
+  EXHAUST_OPTIONS,
   FINISH_OPTIONS,
   getTierColor,
   getTrackDef,
+  HEADLIGHT_TINT_OPTIONS,
   LIVERY_OPTIONS,
   PAINT_SWATCHES,
   RIM_OPTIONS,
@@ -26,13 +30,22 @@ import {
   TIRES_LIST,
   TRACKS,
   UPGRADE_DEFS,
+  WINDOW_TINT_OPTIONS,
   type CarBuild,
   type TrackId,
   type UpgradeLevels
 } from './game/catalog';
 import { GameAudio } from './game/audio';
-import { CarShowroom } from './game/showroom';
 import {
+  detectDefaultQuality,
+  getQualityConfig,
+  QUALITY_PRESETS,
+  saveQualityPreset,
+  type QualityPreset
+} from './game/quality';
+import { CarShowroom, type ShowcaseCameraPreset } from './game/showroom';
+import {
+  CAMERA_MODE_LABELS,
   RaceEngine,
   type AISpec,
   type OnlinePeerSpec,
@@ -63,10 +76,29 @@ if (normalizeLocalhostIfNeeded()) {
 type Screen = 'hub' | 'racing';
 type DrawerTab = 'builder' | 'tires' | 'upgrades' | 'leaderboard';
 
+const SHOWCASE_PRESETS: Array<{ id: ShowcaseCameraPreset; labelAr: string }> = [
+  { id: 'overview', labelAr: 'منظور كامل' },
+  { id: 'front', labelAr: 'المقدمة' },
+  { id: 'rear', labelAr: 'الخلفية' },
+  { id: 'wheel', labelAr: 'العجلات' },
+  { id: 'side', labelAr: 'الجانبي' }
+];
+
+const SURFACE_LABELS: Record<string, string> = {
+  asphalt: 'أسفلت جاف',
+  wet_asphalt: 'أسفلت مبلل 💧',
+  dirt: 'تراب وحصى 🏜️',
+  orange_ramp: 'منحدر سرعة 🔥',
+  skyway: 'جسر سماوي',
+  gap: 'قفزة هوائية ✈️'
+};
+
 const state = {
   screen: 'hub' as Screen,
   drawerOpen: false,
   drawerTab: 'builder' as DrawerTab,
+  qualityPreset: detectDefaultQuality() as QualityPreset,
+  showcasePreset: 'overview' as ShowcaseCameraPreset,
   user: null as User | null,
   profile: null as DriverProfile | null,
   cars: [createStarterCar()] as CarBuild[],
@@ -113,8 +145,34 @@ const raceStage = document.getElementById('race-stage')!;
 const labelsLayer = document.getElementById('labels-layer')!;
 const uiLayer = document.getElementById('ui-layer')!;
 
-showroom = new CarShowroom(showroomStage);
+showroom = new CarShowroom(showroomStage, getQualityConfig(state.qualityPreset));
 showroom.setCar(state.activeCar);
+
+// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles cleanly
+(window as unknown as { __APEX_SHOWROOM__?: Record<string, unknown> }).__APEX_SHOWROOM__ = {
+  setPreset: (preset: ShowcaseCameraPreset) => {
+    state.showcasePreset = preset;
+    showroom?.setCameraPreset(preset);
+    renderUI();
+  },
+  setQuality: (preset: QualityPreset) => applyQualityPreset(preset),
+  setChassis: (chassis: CarBuild['chassis']) => {
+    state.activeCar.chassis = chassis;
+    state.draftCar.chassis = chassis;
+    showroom?.setCar(state.activeCar);
+    renderUI();
+  }
+};
+
+function applyQualityPreset(preset: QualityPreset): void {
+  state.qualityPreset = preset;
+  saveQualityPreset(preset);
+  const cfg = getQualityConfig(preset);
+  showroom?.setQuality(cfg);
+  raceEngine?.setQuality(cfg);
+  showToast(`تم ضبط الجودة: ${cfg.labelAr} (${cfg.labelEn})`);
+  renderUI();
+}
 
 function showToast(msg: string): void {
   state.toast = msg;
@@ -122,7 +180,7 @@ function showToast(msg: string): void {
   toastTimer = window.setTimeout(() => {
     state.toast = '';
     renderToastOnly();
-  }, 3200);
+  }, 3000);
   renderToastOnly();
 }
 
@@ -162,7 +220,15 @@ function ownsTire(id: string): boolean {
 
 function ownsPart(key: string, freePrice: number): boolean {
   if (freePrice === 0) return true;
-  if (key === 'chassis:valkyrie' || key === 'finish:carbon' || key === 'spoiler:swan_neck' || key === 'splitter:race' || key === 'diffuser:extreme') return true;
+  if (
+    key === 'chassis:valkyrie' ||
+    key === 'finish:carbon' ||
+    key === 'spoiler:swan_neck' ||
+    key === 'splitter:race' ||
+    key === 'diffuser:extreme'
+  ) {
+    return true;
+  }
   return state.profile?.ownedParts.includes(key) ?? false;
 }
 
@@ -245,9 +311,10 @@ async function saveDraftBuild(): Promise<void> {
     const user = await requireUserForSave();
     if (!user || !state.profile) return;
 
-    const targetId = state.draftCar.id && state.draftCar.id !== 'starter-valkyrie'
-      ? state.draftCar.id
-      : state.profile.activeCarId;
+    const targetId =
+      state.draftCar.id && state.draftCar.id !== 'starter-valkyrie'
+        ? state.draftCar.id
+        : state.profile.activeCarId;
     const saved = await saveCarBuild({ ...state.draftCar, id: targetId });
     state.cars = state.cars.map((c) => (c.id === saved.id ? saved : c));
     state.activeCar = structuredClone(saved);
@@ -326,9 +393,10 @@ async function buyOrEquipTire(tireId: string): Promise<void> {
       showToast(`تحتاج ${tire.price.toLocaleString()} CR لشراء ${tire.nameAr}`);
       return;
     }
-    const carId = state.draftCar.id && state.draftCar.id !== 'starter-valkyrie'
-      ? state.draftCar.id
-      : state.profile.activeCarId;
+    const carId =
+      state.draftCar.id && state.draftCar.id !== 'starter-valkyrie'
+        ? state.draftCar.id
+        : state.profile.activeCarId;
     const { profile, car } = await purchaseTireApi(tireId, carId);
     state.profile = profile;
     state.cars = state.cars.map((c) => (c.id === car.id ? car : c));
@@ -356,9 +424,10 @@ async function buyUpgrade(key: keyof UpgradeLevels): Promise<void> {
       showToast(`تحتاج ${cost.toLocaleString()} CR للترقية إلى المستوى ${cur + 1}`);
       return;
     }
-    const carId = state.draftCar.id && state.draftCar.id !== 'starter-valkyrie'
-      ? state.draftCar.id
-      : state.profile.activeCarId;
+    const carId =
+      state.draftCar.id && state.draftCar.id !== 'starter-valkyrie'
+        ? state.draftCar.id
+        : state.profile.activeCarId;
     const { profile, car } = await purchaseUpgradeApi(carId, key);
     state.profile = profile;
     state.cars = state.cars.map((c) => (c.id === car.id ? car : c));
@@ -417,9 +486,10 @@ async function startOnlineMatchmaking(): Promise<void> {
   if (!user || !state.profile) return;
   const token = await user.getIdToken();
   const stats = computeCarStats(state.activeCar);
-  const carId = state.activeCar.id && state.activeCar.id !== 'starter-valkyrie'
-    ? state.activeCar.id
-    : state.profile.activeCarId;
+  const carId =
+    state.activeCar.id && state.activeCar.id !== 'starter-valkyrie'
+      ? state.activeCar.id
+      : state.profile.activeCarId;
 
   closeSocket();
   state.lobbyOpen = true;
@@ -538,24 +608,29 @@ function launchRace(opts: {
   showroom?.setVisible(false);
   raceStage.style.display = 'block';
   raceEngine?.dispose();
+  raceEngine = null;
   renderUI();
 
-  raceEngine = new RaceEngine(raceStage, labelsLayer, audio, {
-    ...opts,
-    onHUD: (hud) => updateRaceHUD(hud),
-    onFinish: (summary) => {
-      state.finishSummary = summary;
-      renderUI();
-      if (state.user) {
-        void saveRaceOutcome(summary);
+  window.setTimeout(() => {
+    if (state.screen !== 'racing') return;
+    raceEngine = new RaceEngine(raceStage, labelsLayer, audio, {
+      ...opts,
+      quality: getQualityConfig(state.qualityPreset),
+      onHUD: (hud) => updateRaceHUD(hud),
+      onFinish: (summary) => {
+        state.finishSummary = summary;
+        renderUI();
+        if (state.user) {
+          void saveRaceOutcome(summary);
+        }
+      },
+      onSendTelemetry: (tel) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'TELEMETRY', ...tel }));
+        }
       }
-    },
-    onSendTelemetry: (tel) => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'TELEMETRY', ...tel }));
-      }
-    }
-  });
+    });
+  }, 16);
 }
 
 async function saveRaceOutcome(summary: RaceFinishSummary): Promise<void> {
@@ -601,17 +676,37 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (!elPos) return;
   elPos.textContent = `${hud.position} / ${hud.totalRacers}`;
   const elDist = document.getElementById('hud-dist');
-  if (elDist) elDist.textContent = hud.distanceLeftM > 999 ? `${(hud.distanceLeftM / 1000).toFixed(2)} KM` : `${hud.distanceLeftM} M`;
+  if (elDist) {
+    elDist.textContent =
+      hud.distanceLeftM > 999 ? `${(hud.distanceLeftM / 1000).toFixed(2)} KM` : `${hud.distanceLeftM} M`;
+  }
   const elSpeed = document.getElementById('hud-speed');
   if (elSpeed) elSpeed.textContent = String(hud.speedKmh);
   const elGear = document.getElementById('hud-gear');
-  if (elGear) elGear.textContent = `G${hud.gear}`;
+  if (elGear) elGear.textContent = hud.gearLabel === 'R' ? 'R' : `G${hud.gearLabel}`;
+  const elRpm = document.getElementById('hud-rpm');
+  if (elRpm) elRpm.style.width = `${Math.max(4, Math.min(100, hud.rpmNorm * 100))}%`;
   const elNitro = document.getElementById('hud-nitro');
   if (elNitro) elNitro.style.width = `${Math.max(0, Math.min(100, hud.nitroPct))}%`;
   const elProg = document.getElementById('hud-prog');
   if (elProg) elProg.style.width = `${hud.progressPct}%`;
   const elTime = document.getElementById('hud-time');
   if (elTime) elTime.textContent = formatMs(hud.elapsedMs);
+
+  const elSurf = document.getElementById('hud-surface');
+  if (elSurf) {
+    elSurf.textContent = hud.isDrifting
+      ? '🔥 دريفت!'
+      : SURFACE_LABELS[hud.surface] || 'أسفلت جاف';
+  }
+  const elCamBtn = document.getElementById('btn-cam');
+  if (elCamBtn) {
+    elCamBtn.textContent = `كاميرا: ${CAMERA_MODE_LABELS[hud.cameraMode]} (C)`;
+  }
+  const elFps = document.getElementById('hud-fps');
+  if (elFps) {
+    elFps.textContent = `${hud.perf.fps} FPS · ${hud.perf.drawCalls} DC`;
+  }
 
   const elSkillBox = document.getElementById('hud-skill');
   if (elSkillBox) {
@@ -633,10 +728,30 @@ function updateRaceHUD(hud: RaceHUDState): void {
   }
 }
 
+function renderQualitySwitcher(): string {
+  const presets: QualityPreset[] = ['performance', 'balanced', 'quality'];
+  return `
+    <div class="seg-control" title="إعدادات الجرافيك والأداء">
+      ${presets
+        .map(
+          (p) =>
+            `<button class="seg-btn ${state.qualityPreset === p ? 'active' : ''}" data-quality="${p}">${QUALITY_PRESETS[p].labelAr}</button>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
 function renderDrawerContent(): string {
   const car = state.draftCar;
   const stats = computeCarStats(car);
   if (state.drawerTab === 'builder') {
+    const bumper = car.bodyConfig.bumperStyle || 'sport';
+    const exhaust = car.bodyConfig.exhaustStyle || 'dual';
+    const tint = car.bodyConfig.windowTint || 'smoked';
+    const hl = car.bodyConfig.headlightTint || 'xenon';
+    const cal = car.bodyConfig.caliperColor || '#ef4444';
+
     return `
       <div>
         <div class="section-label">اسم السيارة</div>
@@ -673,7 +788,7 @@ function renderDrawerContent(): string {
       </div>
 
       <div>
-        <div class="section-label">خامة الطلاء والخطوط</div>
+        <div class="section-label">خامة الطلاء والخطوط (Livery)</div>
         <div class="chip-grid">
           ${FINISH_OPTIONS.map((f) => {
             const owned = ownsPart(`finish:${f.id}`, f.price);
@@ -686,24 +801,30 @@ function renderDrawerContent(): string {
       </div>
 
       <div>
-        <div class="section-label">الجناح الخلفي (Spoiler)</div>
+        <div class="section-label">الصدامات والعادم (Bumpers & Exhaust)</div>
+        <div class="chip-grid-3">
+          ${BUMPER_OPTIONS.map((b) => `<button class="chip ${bumper === b.id ? 'active' : ''}" data-bumper="${b.id}"><span>${b.nameAr}</span></button>`).join('')}
+        </div>
+        <div class="chip-grid-3" style="margin-top:5px;">
+          ${EXHAUST_OPTIONS.map((e) => `<button class="chip ${exhaust === e.id ? 'active' : ''}" data-exhaust="${e.id}"><span>${e.nameAr}</span></button>`).join('')}
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">الجناح الخلفي والمشتتات الهوائية</div>
         <div class="chip-grid">
           ${SPOILER_OPTIONS.map((s) => {
             const owned = ownsPart(`spoiler:${s.id}`, s.price);
             return `<button class="chip ${car.bodyConfig.spoiler === s.id ? 'active' : ''}" data-spoiler="${s.id}" data-price="${s.price}"><span>${s.nameAr}</span><small>${owned ? `أيرو +${s.aeroBonus}` : `${s.price.toLocaleString()} CR`}</small></button>`;
           }).join('')}
         </div>
-      </div>
-
-      <div>
-        <div class="section-label">المشتت الأمامي والخلفي</div>
-        <div class="chip-grid">
+        <div class="chip-grid" style="margin-top:5px;">
           ${SPLITTER_OPTIONS.map((s) => {
             const owned = ownsPart(`splitter:${s.id}`, s.price);
             return `<button class="chip ${car.bodyConfig.frontSplitter === s.id ? 'active' : ''}" data-splitter="${s.id}" data-price="${s.price}"><span>${s.nameAr}</span><small>${owned ? `أمامي +${s.aeroBonus}` : `${s.price.toLocaleString()} CR`}</small></button>`;
           }).join('')}
         </div>
-        <div class="chip-grid" style="margin-top:6px;">
+        <div class="chip-grid" style="margin-top:5px;">
           ${DIFFUSER_OPTIONS.map((d) => {
             const owned = ownsPart(`diffuser:${d.id}`, d.price);
             return `<button class="chip ${car.bodyConfig.diffuser === d.id ? 'active' : ''}" data-diffuser="${d.id}" data-price="${d.price}"><span>${d.nameAr}</span><small>${owned ? `خلفي +${d.aeroBonus}` : `${d.price.toLocaleString()} CR`}</small></button>`;
@@ -712,11 +833,24 @@ function renderDrawerContent(): string {
       </div>
 
       <div>
-        <div class="section-label">تعديل أبعاد السيارة (ارتفاع / عرض / قاعدة عجلات)</div>
-        <div class="chip-grid" style="grid-template-columns: repeat(3, 1fr);">
+        <div class="section-label">الزجاج، المصابيح، وفرامل Calipers</div>
+        <div class="chip-grid-3">
+          ${WINDOW_TINT_OPTIONS.map((w) => `<button class="chip ${tint === w.id ? 'active' : ''}" data-tint="${w.id}"><span>${w.nameAr}</span></button>`).join('')}
+        </div>
+        <div class="chip-grid-3" style="margin-top:5px;">
+          ${HEADLIGHT_TINT_OPTIONS.map((h) => `<button class="chip ${hl === h.id ? 'active' : ''}" data-headlight="${h.id}"><span>${h.nameAr}</span></button>`).join('')}
+        </div>
+        <div class="swatch-row" style="margin-top:7px;">
+          ${CALIPER_SWATCHES.map((hex) => `<button class="swatch ${cal === hex ? 'active' : ''}" style="background:${hex}" data-caliper="${hex}" title="لون فك الفرامل"></button>`).join('')}
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">ارتفاع التعليق وعرض الهيكل</div>
+        <div class="chip-grid-3">
           ${['منخفض', 'متوسط', 'مرتفع'].map((t, i) => `<button class="chip ${car.bodyConfig.rideHeight === i ? 'active' : ''}" data-ride="${i}"><span>${t}</span></button>`).join('')}
         </div>
-        <div class="chip-grid" style="grid-template-columns: repeat(3, 1fr); margin-top:6px;">
+        <div class="chip-grid-3" style="margin-top:5px;">
           ${['رياضي', 'عريض', 'سوبر عريض'].map((t, i) => `<button class="chip ${car.bodyConfig.bodyWidth === i ? 'active' : ''}" data-width="${i}"><span>${t}</span></button>`).join('')}
         </div>
       </div>
@@ -724,12 +858,16 @@ function renderDrawerContent(): string {
       <div>
         <div class="section-label">سياراتك في الجراج (${state.cars.length})</div>
         <div style="display:flex; flex-direction:column; gap:6px;">
-          ${state.cars.map((c) => `
+          ${state.cars
+            .map(
+              (c) => `
             <button class="chip ${c.id === car.id ? 'active' : ''}" data-select-car="${c.id}" style="flex-direction:row; justify-content:space-between; align-items:center;">
               <span>${c.name}</span>
               <span class="ltr" style="color:${getTierColor(c.tier)}">${c.tier} ${c.pi}</span>
             </button>
-          `).join('')}
+          `
+            )
+            .join('')}
           <button id="btn-new-car" class="btn btn-ghost btn-sm">+ صمم سيارة جديدة من الصفر</button>
         </div>
       </div>
@@ -738,7 +876,7 @@ function renderDrawerContent(): string {
 
   if (state.drawerTab === 'tires') {
     return `
-      <div class="section-label">متجر الإطارات — كل نوع يغيّر الثبات والدريفت والـ PI فعلياً</div>
+      <div class="section-label">متجر الإطارات — كل نوع يغيّر الثبات والدريفت والـ PI ونقش الإطار فعلياً</div>
       ${TIRES_LIST.map((t) => {
         const owned = ownsTire(t.id);
         const equipped = car.tireId === t.id;
@@ -800,20 +938,29 @@ function renderDrawerContent(): string {
     `;
   }
 
-  // Leaderboard tab
   return `
     <div class="section-label">أسرع السائقين (المتصلون بحساب Google)</div>
-    ${!state.user ? `
+    ${
+      !state.user
+        ? `
       <div class="alert-banner">سجّل دخولك بحساب Google لعرض لوحة المتصدرين العالمية وتسجيل أرقامك القياسية.</div>
       <button id="btn-lb-signin" class="btn btn-online btn-sm">تسجيل الدخول بحساب Google</button>
-    ` : state.leaderboard.length === 0 ? `
+    `
+        : state.leaderboard.length === 0
+        ? `
       <div style="font-size:12px; color:var(--text-dim);">لا توجد نتائج بعد — كن أول من يسجل زمناً قياسياً!</div>
-    ` : state.leaderboard.map((row, idx) => `
+    `
+        : state.leaderboard
+            .map(
+              (row, idx) => `
       <div class="table-row ${row.ownerId === state.user?.uid ? 'me' : ''}">
         <span><strong>#${idx + 1}</strong> ${row.driverName} — <span style="color:#94a3b8">${row.carName}</span></span>
         <span class="ltr" style="color:${getTierColor(row.tier as CarBuild['tier'])}">${row.tier}${row.pi} · ${formatMs(row.finishTimeMs)}</span>
       </div>
-    `).join('')}
+    `
+            )
+            .join('')
+    }
   `;
 }
 
@@ -832,7 +979,9 @@ function renderUI(): void {
           </div>
         </div>
         <div class="hud-pills">
-          <button id="btn-cam" class="btn btn-ghost btn-sm">كاميرا (C)</button>
+          <span id="hud-fps" class="pill ltr" style="font-size:11px; color:#93c5fd;">60 FPS</span>
+          ${renderQualitySwitcher()}
+          <button id="btn-cam" class="btn btn-ghost btn-sm">كاميرا: خلفية (C)</button>
           <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇 صامت' : '🔊 صوت'}</button>
         </div>
       </div>
@@ -846,8 +995,10 @@ function renderUI(): void {
 
         <div class="hud-dist-box">
           <div style="font-size:11px; color:var(--text-dim);">المسافة للنهاية</div>
-          <div id="hud-dist" class="ltr" style="font-size:22px; font-weight:700;">3.06 KM</div>
+          <div id="hud-dist" class="ltr" style="font-size:20px; font-weight:700;">3.06 KM</div>
         </div>
+
+        <div id="hud-surface" class="hud-surface-pill">أسفلت جاف</div>
 
         <div id="hud-skill" class="hud-skill" style="opacity:0;">
           <div id="hud-skill-score" class="hud-skill-score">0 x1.0</div>
@@ -856,18 +1007,19 @@ function renderUI(): void {
 
         <div id="hud-countdown" class="countdown-center" style="display:none;">3</div>
 
-        <div class="hud-controls-hint ltr">W/↑ Gas · A/D Steer · S/↓ Brake · Space Drift · Shift Nitro · C Cam</div>
+        <div class="hud-controls-hint ltr">W/↑ Gas · S/↓ Brake & Rev · A/D Steer · Space Drift · Shift Nitro · C Cam</div>
 
         <div class="hud-progress-track">
           <div id="hud-prog" class="hud-progress-fill" style="width:0%;"></div>
         </div>
 
         <div class="hud-speedo">
-          <div style="display:flex; justify-content:space-between; font-size:11px; color:#93c5fd;">
-            <span id="hud-gear" class="ltr">G1</span>
+          <div class="speed-top-row">
+            <span id="hud-gear" class="gear-badge ltr">G1</span>
             <span class="ltr">KM/H</span>
           </div>
           <div id="hud-speed" class="speed-val">0</div>
+          <div class="rpm-bar"><div id="hud-rpm" class="rpm-fill" style="width:15%;"></div></div>
           <div class="nitro-bar"><div id="hud-nitro" class="nitro-fill" style="width:100%;"></div></div>
         </div>
       </div>
@@ -878,40 +1030,53 @@ function renderUI(): void {
           <button class="touch-btn" data-touch="left">←</button>
         </div>
         <div class="touch-group">
-          <button class="touch-btn" data-touch="brake">B</button>
+          <button class="touch-btn" data-touch="brake">B/R</button>
+          <button class="touch-btn drift" data-touch="drift">DRIFT</button>
           <button class="touch-btn nitro" data-touch="nitro">N2O</button>
         </div>
       </div>
 
-      ${state.finishSummary ? `
+      ${
+        state.finishSummary
+          ? `
         <div class="modal-backdrop">
           <div class="modal-card">
-            <h2 style="font-size:24px;">🏁 انتهى السباق — المركز ${state.finishSummary.position} من ${state.finishSummary.totalRacers}</h2>
+            <h2 style="font-size:22px;">🏁 انتهى السباق — المركز ${state.finishSummary.position} من ${state.finishSummary.totalRacers}</h2>
             <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center;">
               <div class="upgrade-item"><small>الزمن</small><strong class="ltr">${formatMs(state.finishSummary.finishTimeMs)}</strong></div>
               <div class="upgrade-item"><small>Skill Chain</small><strong class="ltr" style="color:var(--accent-gold);">${state.finishSummary.skillScore.toLocaleString()}</strong></div>
               <div class="upgrade-item"><small>المكافأة</small><strong class="ltr" style="color:#4ade80;">+${state.finishSummary.creditsEarned.toLocaleString()} CR</strong></div>
             </div>
             <div style="display:flex; flex-direction:column; gap:5px; max-height:170px; overflow-y:auto;">
-              ${state.finishSummary.standings.map((st, idx) => `
+              ${state.finishSummary.standings
+                .map(
+                  (st, idx) => `
                 <div class="table-row ${st.isPlayer ? 'me' : ''}">
                   <span>#${idx + 1} ${st.name} ${st.isOnline && !st.isPlayer ? '(LIVE)' : ''}</span>
                   <span class="ltr">${st.tier}${st.pi} · ${formatMs(st.finishTimeMs)}</span>
                 </div>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
-            ${!state.user ? `
+            ${
+              !state.user
+                ? `
               <button id="btn-save-race-signin" class="btn btn-online">سجّل الدخول بـ Google لحفظ المكافأة (+${state.finishSummary.creditsEarned.toLocaleString()} CR)</button>
-            ` : `
+            `
+                : `
               <div style="font-size:12px; color:#4ade80; text-align:center;">${state.savedFinishResult ? 'تم حفظ نتيجتك ومكافآتك في حسابك!' : 'جاري حفظ النتيجة...'}</div>
-            `}
+            `
+            }
             <div style="display:flex; gap:8px;">
               <button id="btn-race-again" class="btn btn-primary" style="flex:1;">سباق جديد</button>
               <button id="btn-back-hub" class="btn btn-ghost" style="flex:1;">العودة للجراج</button>
             </div>
           </div>
         </div>
-      ` : ''}
+      `
+          : ''
+      }
     `;
     bindRaceEvents();
     renderToastOnly();
@@ -930,14 +1095,19 @@ function renderUI(): void {
       </div>
 
       <div class="hud-pills">
+        ${renderQualitySwitcher()}
         <div class="pill cr ltr">CR ${getCredits().toLocaleString()}</div>
         <div class="pill tier-pill" style="border-color:${getTierColor(stats.tier)}; color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</div>
         <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇' : '🔊'}</button>
-        ${state.user ? `
+        ${
+          state.user
+            ? `
           <button id="btn-signout" class="btn btn-ghost btn-sm">${state.user.displayName || 'سائق'} (خروج)</button>
-        ` : `
+        `
+            : `
           <button id="btn-signin" class="btn btn-online btn-sm">تسجيل الدخول بـ Google</button>
-        `}
+        `
+        }
       </div>
     </div>
 
@@ -946,8 +1116,8 @@ function renderUI(): void {
         <div class="car-card-floating">
           <div class="car-title-row">
             <div>
-              <strong style="font-size:16px;">${state.activeCar.name}</strong>
-              <div style="font-size:11px; color:var(--text-dim);">اسحب السيارة لتدوير الكاميرا 360°</div>
+              <strong style="font-size:15px;">${state.activeCar.name}</strong>
+              <div style="font-size:10px; color:var(--text-dim);">اسحب للتدوير • عجلة الماوس للتقريب</div>
             </div>
             <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
           </div>
@@ -957,12 +1127,16 @@ function renderUI(): void {
           <div class="stat-row"><span>النيترو</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.nitroPower}%"></div></div><span class="ltr">${stats.nitroPower}</span></div>
           <div class="stat-row"><span>الديناميكا</span><div class="stat-bar"><div class="stat-fill" style="width:${stats.aero}%"></div></div><span class="ltr">${stats.aero}</span></div>
 
-          ${state.authNotice ? `
+          ${
+            state.authNotice
+              ? `
             <div class="alert-banner" style="margin-top:8px;">
               ${state.authNotice}
               ${state.showExternalLink ? `<div style="margin-top:6px;"><a class="btn btn-sm btn-primary" href="${getStandaloneUrl()}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a></div>` : ''}
             </div>
-          ` : ''}
+          `
+              : ''
+          }
         </div>
 
         <div class="hub-nav-strip">
@@ -974,8 +1148,16 @@ function renderUI(): void {
       </div>
 
       <div class="hub-bottom">
+        <div class="showcase-cam-bar">
+          ${SHOWCASE_PRESETS.map(
+            (p) =>
+              `<button class="seg-btn ${state.showcasePreset === p.id ? 'active' : ''}" data-cam-preset="${p.id}">${p.labelAr}</button>`
+          ).join('')}
+        </div>
+
         <div class="track-cards">
-          ${TRACKS.map((t) => `
+          ${TRACKS.map(
+            (t) => `
             <div class="track-card ${state.selectedTrack === t.id ? 'active' : ''}" data-track="${t.id}">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <h4>${t.nameAr}</h4>
@@ -983,17 +1165,22 @@ function renderUI(): void {
               </div>
               <p>${t.subtitleAr}</p>
             </div>
-          `).join('')}
+          `
+          ).join('')}
         </div>
 
         <div class="hub-cta-bar">
-          <button id="btn-play-ai" class="btn btn-primary" style="padding:13px 26px; font-size:16px;">▶ ابدأ السباق فوراً (ضد AI في مستواك)</button>
-          <button id="btn-play-online" class="btn btn-online" style="padding:13px 24px; font-size:15px;">🌐 سباق أونلاين (لاعبين في فئتك + AI)</button>
+          <div class="hub-cta-actions">
+            <button id="btn-play-ai" class="btn btn-primary" style="padding:11px 22px; font-size:15px;">▶ ابدأ السباق فوراً (ضد AI في مستواك)</button>
+            <button id="btn-play-online" class="btn btn-online" style="padding:11px 20px; font-size:14px;">🌐 سباق أونلاين (لاعبين في فئتك + AI)</button>
+          </div>
         </div>
       </div>
     </div>
 
-    ${state.drawerOpen ? `
+    ${
+      state.drawerOpen
+        ? `
       <div class="drawer-panel">
         <div class="drawer-header">
           <strong>الجراج والتخصيص</strong>
@@ -1008,28 +1195,40 @@ function renderUI(): void {
         <div class="drawer-body">
           ${renderDrawerContent()}
         </div>
-        ${state.drawerTab !== 'leaderboard' ? `
+        ${
+          state.drawerTab !== 'leaderboard'
+            ? `
           <div class="drawer-footer">
             <button id="btn-save-car" class="btn btn-primary" style="flex:1;" ${state.busy ? 'disabled' : ''}>
               ${state.busy ? 'جاري الحفظ...' : '💾 حفظ السيارة واعتمادها'}
             </button>
           </div>
-        ` : ''}
+        `
+            : ''
+        }
       </div>
-    ` : ''}
+    `
+        : ''
+    }
 
-    ${state.lobbyOpen ? `
+    ${
+      state.lobbyOpen
+        ? `
       <div class="modal-backdrop">
         <div class="modal-card">
           <h3>🌐 جاري البحث عن لاعبين في فئتك (<span class="ltr" style="color:${getTierColor(state.lobbyTier as CarBuild['tier'])}">${state.lobbyTier} ${state.lobbyAvgPi}</span>)</h3>
           <div style="font-size:12px; color:var(--text-dim);">نجمع اللاعبين أصحاب التصنيف المتقارب (±95 PI)، وسيتم إكمال المقاعد المتبقية تلقائياً بسيارات AI متكافئة.</div>
           <div style="display:flex; flex-direction:column; gap:6px;">
-            ${state.lobbyPlayers.map((p) => `
+            ${state.lobbyPlayers
+              .map(
+                (p) => `
               <div class="table-row me">
                 <span>👤 ${p.displayName}</span>
                 <span class="ltr">${p.tier}${p.pi}</span>
               </div>
-            `).join('')}
+            `
+              )
+              .join('')}
             <div class="table-row">
               <span>🤖 متسابقو AI متوازنون</span>
               <span class="ltr">× ${state.lobbyAiFill}</span>
@@ -1044,16 +1243,33 @@ function renderUI(): void {
           </div>
         </div>
       </div>
-    ` : ''}
+    `
+        : ''
+    }
   `;
 
   bindHubEvents();
   renderToastOnly();
 }
 
+function bindQualityButtons(): void {
+  document.querySelectorAll<HTMLElement>('[data-quality]').forEach((el) => {
+    el.addEventListener('click', () => {
+      applyQualityPreset(el.dataset.quality as QualityPreset);
+    });
+  });
+}
+
 function bindRaceEvents(): void {
+  bindQualityButtons();
   document.getElementById('btn-exit-race')?.addEventListener('click', exitRaceToHub);
-  document.getElementById('btn-cam')?.addEventListener('click', () => raceEngine?.toggleCamera());
+  document.getElementById('btn-cam')?.addEventListener('click', () => {
+    const mode = raceEngine?.toggleCamera();
+    if (mode) {
+      const btn = document.getElementById('btn-cam');
+      if (btn) btn.textContent = `كاميرا: ${CAMERA_MODE_LABELS[mode]} (C)`;
+    }
+  });
   document.getElementById('btn-mute')?.addEventListener('click', () => {
     audio.setMuted(!audio.isMuted());
     renderUI();
@@ -1065,14 +1281,18 @@ function bindRaceEvents(): void {
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
-    const key = btn.dataset.touch as 'left' | 'right' | 'brake' | 'nitro';
-    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); raceEngine?.setTouchControl(key, true); });
+    const key = btn.dataset.touch as 'left' | 'right' | 'brake' | 'nitro' | 'drift';
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      raceEngine?.setTouchControl(key, true);
+    });
     btn.addEventListener('pointerup', () => raceEngine?.setTouchControl(key, false));
     btn.addEventListener('pointerleave', () => raceEngine?.setTouchControl(key, false));
   });
 }
 
 function bindHubEvents(): void {
+  bindQualityButtons();
   document.getElementById('btn-signin')?.addEventListener('click', () => void handleSignIn());
   document.getElementById('btn-lb-signin')?.addEventListener('click', () => void handleSignIn());
   document.getElementById('btn-signout')?.addEventListener('click', async () => {
@@ -1096,6 +1316,15 @@ function bindHubEvents(): void {
   document.getElementById('btn-lobby-go')?.addEventListener('click', forceStartLobbyNow);
   document.getElementById('btn-lobby-cancel')?.addEventListener('click', cancelLobby);
 
+  document.querySelectorAll<HTMLElement>('[data-cam-preset]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const p = el.dataset.camPreset as ShowcaseCameraPreset;
+      state.showcasePreset = p;
+      showroom?.setCameraPreset(p);
+      renderUI();
+    });
+  });
+
   document.querySelectorAll<HTMLElement>('[data-track]').forEach((el) => {
     el.addEventListener('click', () => {
       state.selectedTrack = el.dataset.track as TrackId;
@@ -1108,6 +1337,10 @@ function bindHubEvents(): void {
       state.drawerOpen = true;
       state.drawerTab = el.dataset.openTab as DrawerTab;
       state.draftCar = structuredClone(state.activeCar);
+      if (state.drawerTab === 'tires') {
+        state.showcasePreset = 'wheel';
+        showroom?.setCameraPreset('wheel');
+      }
       renderUI();
     });
   });
@@ -1115,6 +1348,10 @@ function bindHubEvents(): void {
   document.querySelectorAll<HTMLElement>('[data-tab]').forEach((el) => {
     el.addEventListener('click', () => {
       state.drawerTab = el.dataset.tab as DrawerTab;
+      if (state.drawerTab === 'tires') {
+        state.showcasePreset = 'wheel';
+        showroom?.setCameraPreset('wheel');
+      }
       renderUI();
     });
   });
@@ -1143,6 +1380,52 @@ function bindHubEvents(): void {
   document.querySelectorAll<HTMLElement>('[data-livery]').forEach((el) => {
     el.addEventListener('click', () => {
       state.draftCar.bodyConfig.livery = el.dataset.livery as CarBuild['bodyConfig']['livery'];
+      showroom?.setCar(state.draftCar);
+      renderUI();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-bumper]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.draftCar.bodyConfig.bumperStyle = el.dataset.bumper as CarBuild['bodyConfig']['bumperStyle'];
+      showroom?.setCar(state.draftCar);
+      renderUI();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-exhaust]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.draftCar.bodyConfig.exhaustStyle = el.dataset.exhaust as CarBuild['bodyConfig']['exhaustStyle'];
+      state.showcasePreset = 'rear';
+      showroom?.setCameraPreset('rear');
+      showroom?.setCar(state.draftCar);
+      renderUI();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-tint]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.draftCar.bodyConfig.windowTint = el.dataset.tint as CarBuild['bodyConfig']['windowTint'];
+      showroom?.setCar(state.draftCar);
+      renderUI();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-headlight]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.draftCar.bodyConfig.headlightTint = el.dataset.headlight as CarBuild['bodyConfig']['headlightTint'];
+      state.showcasePreset = 'front';
+      showroom?.setCameraPreset('front');
+      showroom?.setCar(state.draftCar);
+      renderUI();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-caliper]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.draftCar.bodyConfig.caliperColor = el.dataset.caliper!;
+      state.showcasePreset = 'wheel';
+      showroom?.setCameraPreset('wheel');
       showroom?.setCar(state.draftCar);
       renderUI();
     });

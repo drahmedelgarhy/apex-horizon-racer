@@ -5,29 +5,32 @@
 
 A natural daytime 3D hypercar & stunt racing web game inspired by canyon mountain roads, grooved orange mega-ramps, giant 360° vertical loops, coastal skyways, twin hot air balloons, and pink smoke finish lines.
 
-## ✨ Features
+## ✨ Features (v2 Automotive Realism Overhaul)
 
-- **Natural Daytime 3D Environments (Three.js / WebGL)**
-  - **Sierra Canyon Skyway**: Winding pine-forest canyon road → grooved orange stunt ramp → sky jump → **360° vertical corkscrew loop** → coastal skyway with cyan boost gates & `"APEX"` arches → giant final jump between twin red/white hot air balloons → finish line with animated pink smoke flares.
-  - **Red Rock Ridge** & **Pacific Coast Skyway** tracks.
-- **Car Builder (Design from Scratch)**
-  - Choose between 4 hypercar chassis (`Valkyrie AMR Pro`, `Apex GT-R`, `Horizon Spyder RS`, `Track Proto X`).
-  - Customize primary & accent colors, paint finish (`metallic`, `matte`, `pearl`, `carbon`), racing liveries, rear spoilers (`lip`, `gt_wing`, `swan_neck`), front splitters, extreme venturi diffusers, rims, ride height, and body width.
-- **Tire Shop & Performance Upgrades**
-  - 6 tire compounds (`Street Eco`, `Sport Grip`, `Drift Pro`, `Semi-Slick`, `Racing Slick`, `Hyper Track X`) with real physics impact on grip, drift slip control, launch traction, aero drag, and PI rating.
-  - 7 upgrade categories (`Engine`, `Twin Turbo`, `Gearbox`, `Suspension`, `Brakes`, `Nitro`, `Weight Cut`) levels 0–5.
+- **12-Technique PBR Graphics Pipeline & 3 Quality Tiers (`Performance` / `Balanced` / `Quality`)**
+  - Procedural FBM & Voronoi textures, 3×3 Sobel tangent-space Normal Maps, calibrated Roughness & Ambient Occlusion maps, soft PCF directional sun shadows, backlit foliage Subsurface Scattering (SSS), daytime coastal HDR PMREM reflections, animated coastal Water Caustics, subtle natural Fresnel rim lighting, aerial Volumetric Haze/Fog, selective HDR Emissive Bloom (`UnrealBloomPass`, bypassed on `Performance`), and **ACES Filmic Tone Mapping**.
+- **Sculpted 3D Vehicles, True 3D Wheels & Coastal Paddock Showroom**
+  - Parametric spline-lofted hypercar bodywork across all 4 chassis (`Valkyrie AMR Pro`, `Apex GT-R`, `Horizon Spyder RS`, `Track Proto X`) with visible cabin interiors, swept LED headlights, full-width taillight/reverse bars, mirrors, door handles, honeycomb grilles, carbon splitters/diffusers, titanium exhausts, and curved airfoil spoilers.
+  - Contoured `LatheGeometry` treaded tires, multi-spoke alloy rims with 5 lug nuts, cross-drilled brake discs, and stationary painted calipers.
+  - Sunlit coastal mountain paddock showroom with 5 Showcase Camera angles (`Overview`, `Front`, `Rear`, `Wheel`, `Side`).
+- **Realistic Roads, Dynamic Tire Marks & Living Daytime Worlds**
+  - **Sierra Canyon Skyway**, **Red Rock Ridge**, and **Pacific Coast Skyway** upgraded with matte aggregate asphalt, lane markings, FIA red/white apex kerbs, gravel/dirt shoulders, wet coastal mist patches, steel guardrails, viaduct piers, street lamps, chevron bend signs, modernist pit pavilions, stratified canyon cliffs, multi-tier pines, caustic ocean, hot air balloons, and pink finish flares.
+  - **Pooled Dynamic Tire Marks System**: slip-, lock-, drift-, and wheel-spin-driven 4-wheel ribbon marks across `asphalt`, `wet_asphalt`, `dirt`, `orange_ramp`, and `skyway` with gradual fade-out.
+- **Simcade Vehicle Physics, 4-Wheel Suspension & Surface-Aware VFX**
+  - Vehicle mass, engine torque curve, 7-speed automatic transmission + Reverse (`R`), differential, 4-wheel spring-damper suspension with realistic squat/dive/roll weight transfer, speed-sensitive steering, handbrake drift, aero drag/downforce, and pooled instanced VFX (tire smoke, dirt dust, gravel chips, water spray, collision sparks).
+  - 4 Driving Cameras (`Chase`, `Close Chase`, `Hood`, `Cockpit`) toggleable via `C`.
+- **Extended Car Builder, Tire Shop & Performance Upgrades**
+  - Customize chassis, primary & accent colors, paint finish (`metallic`, `matte`, `pearl`, `carbon`), racing liveries, front/rear bumpers, exhaust styles, spoilers, splitters, diffusers, window tint, headlight tint, brake caliper color, rims, ride height, and body width.
+  - 6 tire compounds (`Street Eco` → `Hyper Track X`) and 7 upgrade categories (`Engine`, `Twin Turbo`, `Gearbox`, `Suspension`, `Brakes`, `Nitro`, `Weight Cut`) levels 0–5.
 - **Smart Tier / PI Hybrid Matchmaking (Online + AI)**
-  - Every car build receives a deterministic **Performance Index (PI 100–999)** and **Tier (`D` / `C` / `B` / `A` / `S` / `X`)**.
-  - Online matchmaking over WebSockets groups human players within `±95 PI` on the same track and automatically fills remaining grid seats (up to 6 racers) with balanced AI rivals.
-- **Skill Chain & Procedural Audio**
-  - Live combo multiplier (`x1.0` to `x6.0`) rewarding `Awesome/Ultimate Speed`, `Drafting`, `Great Pass`, `Ultimate Air`, `Two Wheels`, `Drift King`, `Clean Racing`, and `Landscaping`.
-  - Procedural Web Audio V12 engine harmonics, turbo whistle, boost surges, landing thumps, and finish fanfare.
-- **Server-Authoritative Persistence & Security**
-  - Express + Firebase Admin SDK transactions validate catalog prices, owned parts/tires, server-computed PI/tier, and race session timing before updating profiles, custom cars, or the authenticated global leaderboard.
+  - Deterministic **Performance Index (PI 100–999)** & **Tier (`D`–`X`)** WebSocket matchmaking (`±95 PI`) with automatic balanced AI grid fill.
+- **Procedural Audio & Server-Authoritative Persistence**
+  - Procedural Web Audio V12 harmonics, turbo whistle, gear-shift pops, slip-driven tire screech, landing thumps, and finish fanfare.
+  - Express + Firebase Admin SDK transactions validate catalog prices, owned parts/tires, PI/tier, and race timing on Firestore.
 
 ## 🎮 Controls
 
-- **Keyboard:** `W` / `↑` Gas · `S` / `↓` Brake · `A` / `D` or `←` / `→` Steer · `Space` Drift · `Shift` Nitro · `C` Camera toggle
+- **Keyboard:** `W` / `↑` Gas · `S` / `↓` Brake & Reverse (`R`) · `A` / `D` or `←` / `→` Steer · `Space` Handbrake Drift · `Shift` Nitro · `C` Cycle Camera (`Chase` / `Close` / `Hood` / `Cockpit`)
 - **Mobile / Touch:** Built-in touch buttons (auto-accelerate enabled on touchscreens)
 - **Gamepad / Steering Wheel:** Supported via Browser Gamepad API (e.g., Logitech G29/G923, Xbox/PS controllers)
 

@@ -38,6 +38,14 @@ import {
 } from './game/catalog';
 import { GameAudio } from './game/audio';
 import {
+  computeDriverSnapshot,
+  loadDriverSettings,
+  recordWorldEventMilestone,
+  saveDriverSettings,
+  type DriverSettings
+} from './game/driverProfile';
+import type { TimeOfDay } from './game/pbrMaterials';
+import {
   detectDefaultQuality,
   getQualityConfig,
   QUALITY_PRESETS,
@@ -49,6 +57,7 @@ import {
   CAMERA_MODE_LABELS,
   RaceEngine,
   type AISpec,
+  type DriveMode,
   type OnlinePeerSpec,
   type PeerTelemetry,
   type RaceFinishSummary,
@@ -67,6 +76,7 @@ import {
   startRaceSessionApi,
   subscribeLeaderboard,
   type DriverProfile,
+  type RaceRewardBreakdown,
   type RaceResultRecord
 } from './services/firestoreService';
 
@@ -75,7 +85,13 @@ if (normalizeLocalhostIfNeeded()) {
 }
 
 type Screen = 'hub' | 'racing';
-type DrawerTab = 'builder' | 'tires' | 'upgrades' | 'leaderboard';
+type DrawerTab = 'builder' | 'tires' | 'upgrades' | 'driver' | 'settings' | 'leaderboard';
+
+const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; labelAr: string; icon: string }> = [
+  { id: 'sunrise', labelAr: 'شروق', icon: '🌅' },
+  { id: 'day', labelAr: 'نهار', icon: '☀️' },
+  { id: 'sunset', labelAr: 'غروب', icon: '🌇' }
+];
 
 const SHOWCASE_PRESETS: Array<{ id: ShowcaseCameraPreset; labelAr: string }> = [
   { id: 'overview', labelAr: 'منظور كامل' },
@@ -94,11 +110,15 @@ const SURFACE_LABELS: Record<string, string> = {
   gap: 'قفزة هوائية ✈️'
 };
 
+const initialSettings = loadDriverSettings();
+
 const state = {
   screen: 'hub' as Screen,
+  driveMode: 'race' as DriveMode,
   drawerOpen: false,
   drawerTab: 'builder' as DrawerTab,
   qualityPreset: detectDefaultQuality() as QualityPreset,
+  settings: initialSettings as DriverSettings,
   showcasePreset: 'overview' as ShowcaseCameraPreset,
   user: null as User | null,
   profile: null as DriverProfile | null,
@@ -121,6 +141,7 @@ const state = {
   // Race result modal
   activeRaceSessionId: '' as string,
   finishSummary: null as RaceFinishSummary | null,
+  finishBreakdown: null as RaceRewardBreakdown | null,
   savedFinishResult: false
 };
 
@@ -130,6 +151,7 @@ let unsubLeaderboard: (() => void) | null = null;
 let toastTimer = 0;
 
 const audio = new GameAudio();
+audio.setVolumes(state.settings.volumes);
 let showroom: CarShowroom | null = null;
 let raceEngine: RaceEngine | null = null;
 
@@ -148,8 +170,9 @@ const uiLayer = document.getElementById('ui-layer')!;
 
 showroom = new CarShowroom(showroomStage, getQualityConfig(state.qualityPreset));
 showroom.setCar(state.activeCar);
+showroom.setTimeOfDay(state.settings.timeOfDay);
 
-// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles cleanly
+// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles, lighting & drawers cleanly
 (window as unknown as { __APEX_SHOWROOM__?: Record<string, unknown> }).__APEX_SHOWROOM__ = {
   setPreset: (preset: ShowcaseCameraPreset) => {
     state.showcasePreset = preset;
@@ -157,6 +180,12 @@ showroom.setCar(state.activeCar);
     renderUI();
   },
   setQuality: (preset: QualityPreset) => applyQualityPreset(preset),
+  setTimeOfDay: (tod: TimeOfDay) => applyTimeOfDay(tod),
+  openTab: (tab: DrawerTab) => {
+    state.drawerOpen = true;
+    state.drawerTab = tab;
+    renderUI();
+  },
   setChassis: (chassis: CarBuild['chassis']) => {
     state.activeCar.chassis = chassis;
     state.draftCar.chassis = chassis;
@@ -172,6 +201,24 @@ function applyQualityPreset(preset: QualityPreset): void {
   showroom?.setQuality(cfg);
   raceEngine?.setQuality(cfg);
   showToast(`تم ضبط الجودة: ${cfg.labelAr} (${cfg.labelEn})`);
+  renderUI();
+}
+
+function applyTimeOfDay(tod: TimeOfDay): void {
+  state.settings.timeOfDay = tod;
+  saveDriverSettings(state.settings);
+  showroom?.setTimeOfDay(tod);
+  raceEngine?.setTimeOfDay(tod);
+  const label = TIME_OF_DAY_OPTIONS.find((t) => t.id === tod)?.labelAr || tod;
+  showToast(`الإضاءة والطقس: ${label}`);
+  renderUI();
+}
+
+function updateSettings(mutator: (s: DriverSettings) => void): void {
+  mutator(state.settings);
+  saveDriverSettings(state.settings);
+  audio.setVolumes(state.settings.volumes);
+  raceEngine?.setDriverSettings(state.settings);
   renderUI();
 }
 
@@ -446,6 +493,7 @@ function startQuickAIRace(): void {
   const car = structuredClone(state.activeCar);
   const stats = computeCarStats(car);
   const aiNames = ['M. Rossi', 'K. Al-Mansoor', 'S. Tanaka', 'L. Moreau', 'R. Vance'];
+  const personalities: Array<AISpec['personality']> = ['aggressive', 'balanced', 'technical', 'defensive', 'high_speed'];
   const aiSpecs: AISpec[] = aiNames.map((name, i) => {
     const jitter = Math.round((Math.random() * 2 - 1) * 45);
     const pi = Math.min(999, Math.max(100, stats.pi + jitter));
@@ -455,7 +503,8 @@ function startQuickAIRace(): void {
       pi,
       tier: createAICarForPI(pi, i + 10).tier,
       slot: i + 1,
-      seed: i * 19 + 7
+      seed: i * 19 + 7,
+      personality: personalities[i % personalities.length]
     };
   });
   state.activeRaceSessionId = '';
@@ -472,12 +521,28 @@ function startQuickAIRace(): void {
       .catch(() => {});
   }
   launchRace({
+    mode: 'race',
     trackId: state.selectedTrack,
     playerCar: car,
     playerName: state.user?.displayName || 'أنت',
     isOnline: false,
     onlinePeers: [],
     aiSpecs,
+    playerSlot: 0
+  });
+}
+
+function startFreeRoamDrive(): void {
+  const car = structuredClone(state.activeCar);
+  state.activeRaceSessionId = '';
+  launchRace({
+    mode: 'freeroam',
+    trackId: state.selectedTrack,
+    playerCar: car,
+    playerName: state.user?.displayName || 'أنت',
+    isOnline: false,
+    onlinePeers: [],
+    aiSpecs: [],
     playerSlot: 0
   });
 }
@@ -541,6 +606,7 @@ async function startOnlineMatchmaking(): Promise<void> {
       const peers: OnlinePeerSpec[] = (msg.players || []).filter((p: OnlinePeerSpec) => p.uid !== user.uid);
       const mySpec = (msg.players || []).find((p: OnlinePeerSpec) => p.uid === user.uid);
       launchRace({
+        mode: 'race',
         trackId: msg.trackId || state.selectedTrack,
         playerCar: structuredClone(state.activeCar),
         playerName: user.displayName || 'أنت',
@@ -607,6 +673,7 @@ function pulseTransitionCurtain(): void {
 }
 
 function launchRace(opts: {
+  mode?: DriveMode;
   trackId: TrackId;
   playerCar: CarBuild;
   playerName: string;
@@ -618,8 +685,10 @@ function launchRace(opts: {
 }): void {
   pulseTransitionCurtain();
   state.screen = 'racing';
+  state.driveMode = opts.mode || 'race';
   state.drawerOpen = false;
   state.finishSummary = null;
+  state.finishBreakdown = null;
   state.savedFinishResult = false;
   showroom?.setDrawerOffset(false);
   showroom?.setVisible(false);
@@ -632,9 +701,28 @@ function launchRace(opts: {
     if (state.screen !== 'racing') return;
     raceEngine = new RaceEngine(raceStage, labelsLayer, audio, {
       ...opts,
+      mode: state.driveMode,
+      timeOfDay: state.settings.timeOfDay,
+      driverSettings: state.settings,
       quality: getQualityConfig(state.qualityPreset),
       onHUD: (hud) => updateRaceHUD(hud),
+      onWorldEvent: (evt) => {
+        if (evt.type === 'speed_trap') {
+          recordWorldEventMilestone({ speedTrapKmh: evt.value, drivenKmDelta: 0.9 });
+        } else if (evt.type === 'drift_zone') {
+          recordWorldEventMilestone({ driftZonePts: evt.value, drivenKmDelta: 0.4 });
+        } else if (evt.type === 'clean_sector') {
+          recordWorldEventMilestone({ cleanSector: true, drivenKmDelta: evt.drivenKmDelta ?? 0.45 });
+        } else if (evt.type === 'perfect_launch') {
+          recordWorldEventMilestone({ perfectLaunch: true });
+        }
+      },
       onFinish: (summary) => {
+        recordWorldEventMilestone({
+          cleanRace: summary.cleanRace,
+          collisionsDelta: summary.collisionsCount,
+          drivenKmDelta: 3.6
+        });
         state.finishSummary = summary;
         renderUI();
         if (state.user) {
@@ -667,6 +755,7 @@ async function saveRaceOutcome(summary: RaceFinishSummary): Promise<void> {
       maxMultiplier: summary.maxMultiplier
     });
     state.profile = out.profile;
+    state.finishBreakdown = out.rewardBreakdown ?? null;
     state.savedFinishResult = true;
     showToast(`+${out.creditsEarned.toLocaleString()} CR تم حفظ نتيجتك ومكافآتك!`);
     renderUI();
@@ -684,16 +773,26 @@ function exitRaceToHub(): void {
   raceStage.style.display = 'none';
   showroom?.setVisible(true);
   showroom?.setDrawerOffset(false);
+  showroom?.setTimeOfDay(state.settings.timeOfDay);
   showroom?.setCar(state.activeCar);
   state.screen = 'hub';
   state.finishSummary = null;
+  state.finishBreakdown = null;
   renderUI();
 }
 
 function updateRaceHUD(hud: RaceHUDState): void {
   const elPos = document.getElementById('hud-pos');
   if (!elPos) return;
-  elPos.textContent = `${hud.position} / ${hud.totalRacers}`;
+  if (hud.mode === 'freeroam') {
+    elPos.textContent = hud.driftZoneActive
+      ? `🔥 ${hud.driftZoneScore.toLocaleString()}`
+      : hud.lastSpeedTrapKmh > 0
+      ? `📸 ${hud.lastSpeedTrapKmh} KM/H`
+      : '🌍 حر';
+  } else {
+    elPos.textContent = `${hud.position} / ${hud.totalRacers}`;
+  }
   const elDist = document.getElementById('hud-dist');
   if (elDist) {
     elDist.textContent =
@@ -734,6 +833,15 @@ function updateRaceHUD(hud: RaceHUDState): void {
   const elFps = document.getElementById('hud-fps');
   if (elFps) {
     elFps.textContent = `${hud.perf.fps} FPS · ${hud.perf.drawCalls} DC`;
+  }
+  document.querySelectorAll<HTMLElement>('[data-tod]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.tod === hud.timeOfDay);
+  });
+
+  const elWorldEvt = document.getElementById('hud-world-event');
+  if (elWorldEvt) {
+    elWorldEvt.style.opacity = hud.worldEventActive ? '1' : '0';
+    if (hud.worldEventActive) elWorldEvt.textContent = hud.worldEventBanner;
   }
 
   const elSkillBox = document.getElementById('hud-skill');
@@ -799,6 +907,17 @@ function renderQualitySwitcher(): string {
             `<button class="seg-btn ${state.qualityPreset === p ? 'active' : ''}" data-quality="${p}">${QUALITY_PRESETS[p].labelAr}</button>`
         )
         .join('')}
+    </div>
+  `;
+}
+
+function renderTimeOfDaySwitcher(): string {
+  return `
+    <div class="seg-control" title="وقت اليوم والإضاءة الجوية">
+      ${TIME_OF_DAY_OPTIONS.map(
+        (t) =>
+          `<button class="seg-btn ${state.settings.timeOfDay === t.id ? 'active' : ''}" data-tod="${t.id}">${t.icon} ${t.labelAr}</button>`
+      ).join('')}
     </div>
   `;
 }
@@ -1008,6 +1127,142 @@ function renderDrawerContent(): string {
     `;
   }
 
+  if (state.drawerTab === 'driver') {
+    const snap = computeDriverSnapshot(state.profile);
+    const skillItems: Array<{ label: string; val: number }> = [
+      { label: 'التحكم والثبات', val: snap.skills.control },
+      { label: 'المنعطفات', val: snap.skills.cornering },
+      { label: 'الفرملة الدقيقة', val: snap.skills.braking },
+      { label: 'الانزلاق (Drift)', val: snap.skills.drifting },
+      { label: 'القيادة النظيفة', val: snap.skills.consistency },
+      { label: 'الاستراتيجية والانطلاق', val: snap.skills.strategy }
+    ];
+    return `
+      <div class="driver-license-card">
+        <div class="license-head">
+          <div>
+            <div style="font-size:15px; font-weight:800;">${state.user?.displayName || 'سائق APEX HORIZON'}</div>
+            <div style="font-size:11px; color:var(--text-dim);">المستوى ${state.profile?.level ?? 1} · ${state.profile?.racesCompleted ?? 0} سباق · ${state.profile?.wins ?? 0} فوز</div>
+          </div>
+          <span class="license-badge" style="background:${snap.license.color};">${snap.license.badge}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
+          <strong style="color:${snap.license.color};">${snap.license.nameAr}</strong>
+          <span style="color:#86efac;">السمعة: ${snap.reputation}/100</span>
+        </div>
+        <div style="font-size:11px; color:var(--text-dim);">${snap.reputationLabelAr}</div>
+        ${
+          snap.nextLicense
+            ? `<div style="font-size:11px; color:#93c5fd; border-top:1px solid var(--border-soft); padding-top:6px;">
+                الرخصة التالية (${snap.nextLicense.nameAr}): ${snap.nextLicense.reqAr}
+              </div>`
+            : `<div style="font-size:11px; color:#facc15;">🏆 وصلت لأعلى رخصة قيادة في APEX HORIZON!</div>`
+        }
+      </div>
+
+      <div>
+        <div class="section-label">مهارات السائق (تتطور بأدائك الفعلي فقط)</div>
+        ${skillItems
+          .map(
+            (sk) =>
+              `<div class="stat-row"><span>${sk.label}</span><div class="stat-bar"><div class="stat-fill" style="width:${sk.val}%"></div></div><span class="ltr">${sk.val}</span></div>`
+          )
+          .join('')}
+      </div>
+
+      <div>
+        <div class="section-label">الأرقام المسجلة في العالم المفتوح</div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+          <div class="upgrade-item"><small>أعلى رادار سرعة</small><strong class="ltr" style="color:#38bdf8;">${snap.telemetry.bestSpeedTrapKmh} KM/H</strong></div>
+          <div class="upgrade-item"><small>أعلى منطقة انزلاق</small><strong class="ltr" style="color:var(--accent-gold);">${snap.telemetry.bestDriftZonePts.toLocaleString()} PTS</strong></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">التحديات اليومية (${snap.challenges.filter((c) => c.completed).length}/3)</div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          ${snap.challenges
+            .map((ch) => {
+              const pct = Math.min(100, Math.round((ch.progress / Math.max(1, ch.target)) * 100));
+              return `
+                <div class="challenge-item ${ch.completed ? 'done' : ''}">
+                  <div class="challenge-top">
+                    <span>${ch.completed ? '✅' : '🎯'} ${ch.titleAr}</span>
+                    <span class="ltr" style="color:${ch.completed ? '#86efac' : '#cbd5e1'};">${ch.progress}/${ch.target} ${ch.unitAr}</span>
+                  </div>
+                  <div style="font-size:11px; color:var(--text-dim);">${ch.descAr}</div>
+                  <div class="stat-bar"><div class="stat-fill" style="width:${pct}%"></div></div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.drawerTab === 'settings') {
+    const s = state.settings;
+    return `
+      <div>
+        <div class="section-label">مساعدات القيادة والتحكم (Driving Assists)</div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          <div class="setting-row">
+            <div><strong>مانع انغلاق الفرامل (ABS)</strong><div style="font-size:10px; color:var(--text-dim);">يمنع قفل العجلات أثناء الفرملة القوية</div></div>
+            <button class="toggle-pill ${s.abs ? 'on' : ''}" id="toggle-abs">${s.abs ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
+          </div>
+          <div class="setting-row">
+            <div><strong>التحكم في الجر (TCS)</strong><div style="font-size:10px; color:var(--text-dim);">يقلل التفحيط الزائد عند الانطلاق والمنعطفات</div></div>
+            <button class="toggle-pill ${s.tcs ? 'on' : ''}" id="toggle-tcs">${s.tcs ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;">
+              <strong>حساسية التوجيه (Steering Sensitivity)</strong>
+              <span class="ltr">${s.steerSensitivity.toFixed(2)}x</span>
+            </div>
+            <input id="slider-steer" type="range" min="0.6" max="1.5" step="0.05" value="${s.steerSensitivity}" />
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">إعدادات الصوت المستقلة (Audio Mixer)</div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;"><span>الصوت الرئيسي (Master)</span><span class="ltr">${Math.round(s.volumes.master * 100)}%</span></div>
+            <input data-vol="master" type="range" min="0" max="1" step="0.05" value="${s.volumes.master}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;"><span>صوت المحرك والعادم (Engine)</span><span class="ltr">${Math.round(s.volumes.engine * 100)}%</span></div>
+            <input data-vol="engine" type="range" min="0" max="1" step="0.05" value="${s.volumes.engine}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;"><span>احتكاك الإطارات والسطح (Tires)</span><span class="ltr">${Math.round(s.volumes.tires * 100)}%</span></div>
+            <input data-vol="tires" type="range" min="0" max="1" step="0.05" value="${s.volumes.tires}" />
+          </div>
+          <div class="setting-slider-row">
+            <div style="display:flex; justify-content:space-between;"><span>البيئة والرياح والصدى (Environment)</span><span class="ltr">${Math.round(s.volumes.environment * 100)}%</span></div>
+            <input data-vol="environment" type="range" min="0" max="1" step="0.05" value="${s.volumes.environment}" />
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">الإضاءة الجوية وإمكانية الوصول</div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          <div class="setting-row">
+            <span>وقت اليوم (إضاءة طبيعية)</span>
+            ${renderTimeOfDaySwitcher()}
+          </div>
+          <div class="setting-row">
+            <div><strong>تقليل الحركة (Reduce Motion)</strong><div style="font-size:10px; color:var(--text-dim);">يلغي اهتزاز الكاميرا ويهدئ تغيّر الزاوية</div></div>
+            <button class="toggle-pill ${s.reduceMotion ? 'on' : ''}" id="toggle-reduce-motion">${s.reduceMotion ? 'مُفعّل ON' : 'مُغلق OFF'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <div class="section-label">أسرع السائقين (المتصلون بحساب Google)</div>
     ${
@@ -1039,17 +1294,19 @@ function renderUI(): void {
   const trackDef = getTrackDef(state.selectedTrack);
 
   if (state.screen === 'racing') {
+    const isFreeRoam = state.driveMode === 'freeroam';
     uiLayer.innerHTML = `
       <div class="topbar">
         <div class="brand">
           <button id="btn-exit-race" class="btn btn-ghost btn-sm">خروج</button>
           <div>
-            <div class="brand-title">${trackDef.nameAr}</div>
+            <div class="brand-title">${isFreeRoam ? `🌍 عالم مفتوح — ${trackDef.nameAr}` : trackDef.nameAr}</div>
             <div class="brand-sub ltr">${state.activeCar.name} · ${stats.tier} ${stats.pi}</div>
           </div>
         </div>
         <div class="hud-pills">
           <span id="hud-fps" class="pill ltr" style="font-size:11px; color:#93c5fd;">60 FPS</span>
+          ${renderTimeOfDaySwitcher()}
           ${renderQualitySwitcher()}
           <button id="btn-cam" class="btn btn-ghost btn-sm">كاميرا: خلفية (C)</button>
           <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇 صامت' : '🔊 صوت'}</button>
@@ -1058,24 +1315,25 @@ function renderUI(): void {
 
       <div class="race-hud">
         <div class="hud-pos-box">
-          <div style="font-size:11px; color:var(--text-dim);">المركز</div>
-          <div id="hud-pos" class="hud-pos-num">1 / 6</div>
+          <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'أحداث العالم' : 'المركز'}</div>
+          <div id="hud-pos" class="hud-pos-num">${isFreeRoam ? '🌍 حر' : '1 / 6'}</div>
           <div id="hud-time" class="ltr" style="font-size:12px; color:#93c5fd;">0:00.0</div>
         </div>
 
         <div class="hud-dist-box">
-          <div style="font-size:11px; color:var(--text-dim);">المسافة للنهاية</div>
+          <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'المسار الساحلي' : 'المسافة للنهاية'}</div>
           <div id="hud-dist" class="ltr" style="font-size:20px; font-weight:700;">${trackDef.lengthLabel}</div>
         </div>
 
         <div id="hud-surface" class="hud-surface-pill">أسفلت جاف</div>
+        <div id="hud-world-event" class="hud-world-event" style="opacity:0;"></div>
 
         <div id="hud-skill" class="hud-skill" style="opacity:0;">
           <div id="hud-skill-score" class="hud-skill-score">0 x1.0</div>
           <div id="hud-skill-label" class="hud-skill-badge">SPEED</div>
         </div>
 
-        <div id="hud-countdown" class="countdown-center" style="display:flex;">
+        <div id="hud-countdown" class="countdown-center" style="display:${isFreeRoam ? 'none' : 'flex'};">
           <div class="start-lights-bar" aria-label="أضواء الانطلاق">
             <span id="start-light-1" class="start-light"></span>
             <span id="start-light-2" class="start-light"></span>
@@ -1138,12 +1396,22 @@ function renderUI(): void {
               <div class="upgrade-item"><small>Skill Chain</small><strong class="ltr" style="color:var(--accent-gold);">${state.finishSummary.skillScore.toLocaleString()}</strong></div>
               <div class="upgrade-item"><small>المكافأة</small><strong class="ltr" style="color:#4ade80;">+${state.finishSummary.creditsEarned.toLocaleString()} CR</strong></div>
             </div>
+            ${
+              state.finishBreakdown
+                ? `<div style="display:flex; justify-content:space-between; font-size:11px; color:#cbd5e1; background:rgba(255,255,255,0.04); padding:6px 10px; border-radius:9px;">
+                    <span>مشاركة: +${state.finishBreakdown.participation}</span>
+                    <span>مركز: +${state.finishBreakdown.placement}</span>
+                    <span>مهارة ونظافة: +${state.finishBreakdown.cleanBonus}</span>
+                    ${state.finishBreakdown.onlineBonus > 0 ? `<span>أونلاين: +${state.finishBreakdown.onlineBonus}</span>` : ''}
+                  </div>`
+                : ''
+            }
             <div style="display:flex; flex-direction:column; gap:5px; max-height:170px; overflow-y:auto;">
               ${state.finishSummary.standings
                 .map(
                   (st, idx) => `
                 <div class="table-row ${st.isPlayer ? 'me' : ''}">
-                  <span>#${idx + 1} ${st.name} ${st.isOnline && !st.isPlayer ? '(LIVE)' : ''}</span>
+                  <span>#${idx + 1} ${st.name} ${st.isOnline && !st.isPlayer ? '(LIVE)' : !st.isPlayer ? '(AI)' : ''}</span>
                   <span class="ltr">${st.tier}${st.pi} · ${formatMs(st.finishTimeMs)}</span>
                 </div>
               `
@@ -1156,7 +1424,7 @@ function renderUI(): void {
               <button id="btn-save-race-signin" class="btn btn-online">سجّل الدخول بـ Google لحفظ المكافأة (+${state.finishSummary.creditsEarned.toLocaleString()} CR)</button>
             `
                 : `
-              <div style="font-size:12px; color:#4ade80; text-align:center;">${state.savedFinishResult ? 'تم حفظ نتيجتك ومكافآتك في حسابك!' : 'جاري حفظ النتيجة...'}</div>
+              <div style="font-size:12px; color:#4ade80; text-align:center;">${state.savedFinishResult ? 'تم حفظ نتيجتك ومكافآتك وسجل العملات في حسابك!' : 'جاري حفظ النتيجة...'}</div>
             `
             }
             <div style="display:flex; gap:8px;">
@@ -1176,17 +1444,19 @@ function renderUI(): void {
 
   // HUB SCREEN — shift car camera left cleanly whenever the customization drawer opens!
   showroom?.setDrawerOffset(state.drawerOpen);
+  const driverSnap = computeDriverSnapshot(state.profile);
   uiLayer.innerHTML = `
     <div class="topbar">
       <div class="brand">
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub">سباقات نهارية • طرق جبلية وساحلية واقعية • بناء وتطوير السيارات</div>
+          <div class="brand-sub">عالم مفتوح وسباقات احترافية • شروق / نهار / غروب • بناء وتطوير السيارات</div>
         </div>
       </div>
 
       <div class="hud-pills">
+        ${renderTimeOfDaySwitcher()}
         ${renderQualitySwitcher()}
         <div class="pill cr ltr">CR ${getCredits().toLocaleString()}</div>
         <div class="pill tier-pill" style="border-color:${getTierColor(stats.tier)}; color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</div>
@@ -1209,7 +1479,7 @@ function renderUI(): void {
           <div class="car-title-row">
             <div>
               <strong style="font-size:15px;">${state.activeCar.name}</strong>
-              <div style="font-size:10px; color:var(--text-dim);">اسحب للتدوير • عجلة الماوس للتقريب</div>
+              <div style="font-size:10px; color:var(--text-dim);">${driverSnap.license.badge} ${driverSnap.license.nameAr} · اسحب للتدوير</div>
             </div>
             <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
           </div>
@@ -1232,9 +1502,11 @@ function renderUI(): void {
         </div>
 
         <div class="hub-nav-strip">
-          <button class="btn btn-ghost" data-open-tab="builder">🎨 تصميم وبناء السيارة</button>
+          <button class="btn btn-ghost" data-open-tab="builder">🎨 الجراج وتصميم السيارة</button>
           <button class="btn btn-ghost" data-open-tab="tires">🛞 متجر الإطارات والجنوط</button>
           <button class="btn btn-ghost" data-open-tab="upgrades">⚡ تطوير الأداء</button>
+          <button class="btn btn-ghost" data-open-tab="driver">👤 ملف السائق والتحديات (${driverSnap.license.badge})</button>
+          <button class="btn btn-ghost" data-open-tab="settings">⚙️ إعدادات القيادة والصوت</button>
           <button class="btn btn-ghost" data-open-tab="leaderboard">🏆 لوحة المتصدرين</button>
         </div>
       </div>
@@ -1263,8 +1535,9 @@ function renderUI(): void {
 
         <div class="hub-cta-bar">
           <div class="hub-cta-actions">
-            <button id="btn-play-ai" class="btn btn-primary" style="padding:11px 22px; font-size:15px;">▶ ابدأ السباق فوراً (ضد AI في مستواك)</button>
-            <button id="btn-play-online" class="btn btn-online" style="padding:11px 20px; font-size:14px;">🌐 سباق أونلاين (لاعبين في فئتك + AI)</button>
+            <button id="btn-play-ai" class="btn btn-primary" style="padding:11px 20px; font-size:14px;">▶ ابدأ السباق (ضد AI)</button>
+            <button id="btn-play-freeroam" class="btn btn-freeroam" style="padding:11px 20px; font-size:14px;">🌍 جولة حرة (عالم مفتوح)</button>
+            <button id="btn-play-online" class="btn btn-online" style="padding:11px 18px; font-size:14px;">🌐 سباق أونلاين</button>
           </div>
         </div>
       </div>
@@ -1275,20 +1548,28 @@ function renderUI(): void {
         ? `
       <div class="drawer-panel">
         <div class="drawer-header">
-          <strong>الجراج والتخصيص</strong>
+          <strong>${
+            state.drawerTab === 'driver'
+              ? 'ملف السائق والتحديات'
+              : state.drawerTab === 'settings'
+              ? 'إعدادات القيادة والصوت'
+              : 'الجراج والتخصيص'
+          }</strong>
           <button id="btn-close-drawer" class="btn btn-ghost btn-sm">إغلاق ✕</button>
         </div>
-        <div class="drawer-tabs">
+        <div class="drawer-tabs tabs-6">
           <button class="drawer-tab ${state.drawerTab === 'builder' ? 'active' : ''}" data-tab="builder">التصميم</button>
           <button class="drawer-tab ${state.drawerTab === 'tires' ? 'active' : ''}" data-tab="tires">الإطارات</button>
           <button class="drawer-tab ${state.drawerTab === 'upgrades' ? 'active' : ''}" data-tab="upgrades">التطوير</button>
+          <button class="drawer-tab ${state.drawerTab === 'driver' ? 'active' : ''}" data-tab="driver">السائق</button>
+          <button class="drawer-tab ${state.drawerTab === 'settings' ? 'active' : ''}" data-tab="settings">الإعدادات</button>
           <button class="drawer-tab ${state.drawerTab === 'leaderboard' ? 'active' : ''}" data-tab="leaderboard">المتصدرون</button>
         </div>
         <div class="drawer-body">
           ${renderDrawerContent()}
         </div>
         ${
-          state.drawerTab !== 'leaderboard'
+          state.drawerTab === 'builder' || state.drawerTab === 'tires' || state.drawerTab === 'upgrades'
             ? `
           <div class="drawer-footer">
             <button id="btn-save-car" class="btn btn-primary" style="flex:1;" ${state.busy ? 'disabled' : ''}>
@@ -1350,6 +1631,11 @@ function bindQualityButtons(): void {
       applyQualityPreset(el.dataset.quality as QualityPreset);
     });
   });
+  document.querySelectorAll<HTMLElement>('[data-tod]').forEach((el) => {
+    el.addEventListener('click', () => {
+      applyTimeOfDay(el.dataset.tod as TimeOfDay);
+    });
+  });
 }
 
 function bindRaceEvents(): void {
@@ -1396,7 +1682,37 @@ function bindHubEvents(): void {
     renderUI();
   });
   document.getElementById('btn-play-ai')?.addEventListener('click', startQuickAIRace);
+  document.getElementById('btn-play-freeroam')?.addEventListener('click', startFreeRoamDrive);
   document.getElementById('btn-play-online')?.addEventListener('click', () => void startOnlineMatchmaking());
+  document.getElementById('toggle-abs')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.abs = !s.abs;
+    });
+  });
+  document.getElementById('toggle-tcs')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.tcs = !s.tcs;
+    });
+  });
+  document.getElementById('toggle-reduce-motion')?.addEventListener('click', () => {
+    updateSettings((s) => {
+      s.reduceMotion = !s.reduceMotion;
+    });
+  });
+  const steerSlider = document.getElementById('slider-steer') as HTMLInputElement | null;
+  steerSlider?.addEventListener('input', () => {
+    updateSettings((s) => {
+      s.steerSensitivity = Number(steerSlider.value) || 1.0;
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>('[data-vol]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const bus = inp.dataset.vol as keyof DriverSettings['volumes'];
+      updateSettings((s) => {
+        s.volumes[bus] = Number(inp.value);
+      });
+    });
+  });
   document.getElementById('btn-close-drawer')?.addEventListener('click', () => {
     state.drawerOpen = false;
     state.draftCar = structuredClone(state.activeCar);

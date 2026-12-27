@@ -140,13 +140,26 @@ export async function startRaceSessionApi(opts: {
   return res.sessionId;
 }
 
+export interface RaceRewardBreakdown {
+  participation: number;
+  placement: number;
+  cleanBonus: number;
+  onlineBonus: number;
+}
+
 export async function finishRaceSessionApi(payload: {
   sessionId: string;
   finishTimeMs: number;
   position: number;
   skillScore: number;
   maxMultiplier: number;
-}): Promise<{ profile: DriverProfile; creditsEarned: number; xpEarned: number; resultId: string }> {
+}): Promise<{
+  profile: DriverProfile;
+  creditsEarned: number;
+  rewardBreakdown?: RaceRewardBreakdown;
+  xpEarned: number;
+  resultId: string;
+}> {
   return apiFetch('/api/races/finish', {
     method: 'POST',
     body: JSON.stringify(payload)

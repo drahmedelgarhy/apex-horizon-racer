@@ -16,8 +16,16 @@ export interface EngineAudioExtra {
   turboBoost?: number;
   isWet?: boolean;
   inTunnel?: boolean;
+  inCockpit?: boolean;
   redlineLimiter?: boolean;
   throttleLevel?: number;
+}
+
+export interface AudioBusVolumes {
+  master: number;      // 0..1
+  engine: number;      // 0..1
+  tires: number;       // 0..1
+  environment: number; // 0..1
 }
 
 function makeSoftExhaustClipCurve(amount = 28): Float32Array<ArrayBuffer> {
@@ -94,6 +102,12 @@ export class GameAudio {
   private muted = false;
   private started = false;
   private lastCrackleAt = 0;
+  private volumes: AudioBusVolumes = {
+    master: 0.9,
+    engine: 0.9,
+    tires: 0.85,
+    environment: 0.8
+  };
 
   public unlock(): void {
     if (this.started) {
@@ -118,7 +132,7 @@ export class GameAudio {
     this.masterComp.release.value = 0.12;
 
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 0.92;
+    this.masterGain.gain.value = this.muted ? 0 : 0.92 * this.volumes.master;
     this.masterComp.connect(this.masterGain);
     this.masterGain.connect(this.ctx.destination);
 
@@ -295,11 +309,25 @@ export class GameAudio {
 
   public setMuted(m: boolean): void {
     this.muted = m;
-    if (m && this.ctx && this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
-    } else if (!m && this.ctx && this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(0.92, this.ctx.currentTime, 0.04);
+    if (this.ctx && this.masterGain) {
+      const target = m ? 0 : 0.92 * this.volumes.master;
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
     }
+  }
+
+  public setVolumes(partial: Partial<AudioBusVolumes>): void {
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    if (partial.master !== undefined) this.volumes.master = clamp01(partial.master);
+    if (partial.engine !== undefined) this.volumes.engine = clamp01(partial.engine);
+    if (partial.tires !== undefined) this.volumes.tires = clamp01(partial.tires);
+    if (partial.environment !== undefined) this.volumes.environment = clamp01(partial.environment);
+    if (this.ctx && this.masterGain && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(0.92 * this.volumes.master, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  public getVolumes(): AudioBusVolumes {
+    return { ...this.volumes };
   }
 
   public isMuted(): boolean {
@@ -357,6 +385,7 @@ export class GameAudio {
     const boost = extra?.turboBoost ?? (nitro ? 1 : load * Math.min(1, r * 0.9));
     const isWet = Boolean(extra?.isWet);
     const inTunnel = Boolean(extra?.inTunnel);
+    const inCockpit = Boolean(extra?.inCockpit);
 
     // Authentic V10/V12 firing frequency curve (950 RPM idle -> 8800 RPM wail)
     const baseHz = 38 + r * 172 + (nitro ? 20 : 0);
@@ -368,52 +397,54 @@ export class GameAudio {
     this.oscBark.frequency.setTargetAtTime(baseHz * 1.503, now, 0.032);
     this.oscIntake.frequency.setTargetAtTime(baseHz * 2.008, now, 0.032);
 
-    // On-Load vs Off-Load harmonic balance (deep hollow overrun when off throttle!)
-    this.subGain.gain.setTargetAtTime(0.46 + (1 - load) * 0.18, now, 0.04);
+    // On-Load vs Off-Load harmonic balance + enclosed cabin warmth (GDD Part 17.2)
+    this.subGain.gain.setTargetAtTime((0.46 + (1 - load) * 0.18) * (inCockpit ? 1.18 : 1.0), now, 0.04);
     this.coreGain.gain.setTargetAtTime(0.54 + load * 0.26, now, 0.04);
-    this.barkGain.gain.setTargetAtTime(0.14 + load * 0.34 * (0.35 + r * 0.65), now, 0.04);
-    this.intakeGain.gain.setTargetAtTime(0.05 + load * 0.22 * r + (nitro ? 0.12 : 0), now, 0.04);
+    this.barkGain.gain.setTargetAtTime((0.14 + load * 0.34 * (0.35 + r * 0.65)) * (inCockpit ? 0.68 : 1.0), now, 0.04);
+    this.intakeGain.gain.setTargetAtTime((0.05 + load * 0.22 * r + (nitro ? 0.12 : 0)) * (inCockpit ? 1.12 : 1.0), now, 0.04);
 
-    // Formant sweep tracks combustion resonance with load
-    const cutoff = (360 + r * 2250) * (0.58 + load * 0.52) + (nitro ? 950 : 0);
-    this.lowpassFilter.frequency.setTargetAtTime(Math.min(5400, cutoff), now, 0.045);
+    // Formant sweep tracks combustion resonance with load; cockpit cabin attenuates harsh high-end exhaust
+    const rawCutoff = (360 + r * 2250) * (0.58 + load * 0.52) + (nitro ? 950 : 0);
+    const cutoff = inCockpit ? Math.min(2400, rawCutoff * 0.62) : Math.min(5400, rawCutoff);
+    this.lowpassFilter.frequency.setTargetAtTime(cutoff, now, 0.045);
     this.formantFilter.frequency.setTargetAtTime(280 + r * 820 + load * 190, now, 0.05);
-    this.formantFilter.gain.setTargetAtTime(3.0 + load * 6.0, now, 0.05);
+    this.formantFilter.gain.setTargetAtTime((3.0 + load * 6.0) * (inCockpit ? 0.85 : 1.0), now, 0.05);
 
-    const engVol = ((0.052 + load * 0.048 + r * 0.025) + (nitro ? 0.028 : 0)) * limiterPulse;
+    const engVol = ((0.052 + load * 0.048 + r * 0.025) + (nitro ? 0.028 : 0)) * limiterPulse * this.volumes.engine * (inCockpit ? 0.84 : 1.0);
     this.engineGain.gain.setTargetAtTime(engVol, now, 0.035);
 
     // Canyon & Tunnel acoustic reflection mix
-    const targetReverb = inTunnel ? 0.52 : speedKmh > 60 ? 0.14 : 0.08;
+    const targetReverb = (inTunnel ? 0.52 : speedKmh > 60 ? 0.14 : 0.08) * this.volumes.environment * (inCockpit ? 0.55 : 1.0);
     this.reverbSend.gain.setTargetAtTime(targetReverb, now, 0.14);
 
     // Turbo compressor spool pitch tracks boost pressure
     const turboHz = 1150 + boost * 1950 + r * 650 + (nitro ? 550 : 0);
     this.oscTurbo.frequency.setTargetAtTime(turboHz, now, 0.055);
-    const turboVol = nitro ? 0.032 : boost > 0.25 && load > 0.2 ? boost * 0.018 : 0;
+    const turboVol = (nitro ? 0.032 : boost > 0.25 && load > 0.2 ? boost * 0.018 : 0) * this.volumes.engine;
     this.turboGain.gain.setTargetAtTime(turboVol, now, 0.06);
 
     // Tire screech on asphalt / drift slip
     const slip = Math.max(0, Math.min(1, tireSlip));
+    const cabinExtScale = inCockpit ? 0.62 : 1.0;
     if (!isDirt && slip > 0.16 && speedKmh > 14) {
       const pitchShift = 0.88 + Math.min(0.42, speedKmh / 360) + slip * 0.18;
       this.screechFilterA.frequency.setTargetAtTime(920 * pitchShift, now, 0.04);
       this.screechFilterB.frequency.setTargetAtTime(1620 * pitchShift, now, 0.04);
       this.screechFilterA.Q.setTargetAtTime(isWet ? 3.5 : 8.5, now, 0.05);
       this.screechFilterB.Q.setTargetAtTime(isWet ? 4.0 : 9.5, now, 0.05);
-      this.screechGain.gain.setTargetAtTime(slip * (isWet ? 0.024 : 0.052), now, 0.04);
+      this.screechGain.gain.setTargetAtTime(slip * (isWet ? 0.024 : 0.052) * this.volumes.tires * cabinExtScale, now, 0.04);
     } else {
       this.screechGain.gain.setTargetAtTime(0, now, 0.06);
     }
 
     // Surface gravel scrub / wet water spray
     if (isDirt && speedKmh > 10) {
-      const dirtAmp = Math.min(1, speedKmh / 140) * (0.045 + slip * 0.045);
+      const dirtAmp = Math.min(1, speedKmh / 140) * (0.045 + slip * 0.045) * this.volumes.tires * cabinExtScale;
       this.surfaceFilter.frequency.setTargetAtTime(420 + Math.min(480, speedKmh * 3.2), now, 0.05);
       this.surfaceFilter.Q.setTargetAtTime(0.95, now, 0.05);
       this.surfaceGain.gain.setTargetAtTime(dirtAmp, now, 0.05);
     } else if (isWet && speedKmh > 28) {
-      const wetAmp = Math.min(1, speedKmh / 220) * (0.032 + slip * 0.028);
+      const wetAmp = Math.min(1, speedKmh / 220) * (0.032 + slip * 0.028) * this.volumes.tires * cabinExtScale;
       this.surfaceFilter.frequency.setTargetAtTime(2150 + Math.min(1100, speedKmh * 5), now, 0.06);
       this.surfaceFilter.Q.setTargetAtTime(0.65, now, 0.06);
       this.surfaceGain.gain.setTargetAtTime(wetAmp, now, 0.06);
@@ -424,7 +455,7 @@ export class GameAudio {
     // Aerodynamic Wind Rush above 120 km/h
     const windRatio = Math.max(0, Math.min(1, (speedKmh - 115) / 225));
     this.windFilter.frequency.setTargetAtTime(260 + windRatio * 680, now, 0.09);
-    this.windGain.gain.setTargetAtTime(windRatio * windRatio * 0.055, now, 0.09);
+    this.windGain.gain.setTargetAtTime(windRatio * windRatio * 0.055 * this.volumes.environment * cabinExtScale, now, 0.09);
   }
 
   /** Dual-clutch crisp upshift exhaust bark/pop */

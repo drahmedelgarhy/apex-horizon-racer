@@ -239,6 +239,13 @@ export class VehiclePhysics {
   private launchStatus: 'none' | 'perfect' | 'wheelspin' | 'bog' = 'none';
   private launchTimer = 0;
   private launchBogSeverity = 0;
+  private absEnabled = true;
+  private tcsEnabled = true;
+
+  public setAssists(opts: { abs?: boolean; tcs?: boolean }): void {
+    if (opts.abs !== undefined) this.absEnabled = Boolean(opts.abs);
+    if (opts.tcs !== undefined) this.tcsEnabled = Boolean(opts.tcs);
+  }
 
   // Brake rotor temperatures (°C) for [FL, FR, RL, RR]
   private readonly brakeTempsC = new Float32Array([
@@ -1090,12 +1097,18 @@ export class VehiclePhysics {
             let wheelLocked = 0;
             let wheelSpinning = 0;
 
-            // ABS modulates foot braking near optimal friction peak so front wheels keep steering
+            // ABS modulates foot braking near optimal friction peak so front wheels keep steering;
+            // when ABS is disabled in Settings, exceeding tire grip causes real wheel lockup!
             if (wheelBrakeReq > 0.01 && fMax > 10) {
               if (wheelBrakeReq > fMax * 0.94) {
-                wheelBrakeReq = fMax * absFactor;
-                wheelAbs = 1;
-                anyAbsActive = true;
+                if (this.absEnabled) {
+                  wheelBrakeReq = fMax * absFactor;
+                  wheelAbs = 1;
+                  anyAbsActive = true;
+                } else {
+                  wheelBrakeReq = fMax * 0.86; // locked sliding tire loses ~14% grip vs peak!
+                  wheelLocked = 1;
+                }
               }
               stepBrakeUsed += wheelBrakeReq;
             }
@@ -1110,9 +1123,10 @@ export class VehiclePhysics {
             const brakeSigned = vxAbs > 0.06 ? (wheelBrakeReq + hbTorqueN) * speedSign : 0;
             fxReq -= brakeSigned;
 
-            // Traction Control (TCS): tames excess wheelspin during normal driving,
-            // lets wheelspin happen on Over-Rev Launch & Handbrake Drift!
+            // Traction Control (TCS): tames excess wheelspin during normal driving when enabled;
+            // when disabled (or during Handbrake Drift / Over-Rev Launch), pure wheelspin occurs!
             const allowBurnout =
+              !this.tcsEnabled ||
               (!w.isFront && this.handbrakeLerp > 0.25) ||
               (!w.isFront && isWheelspinLaunch);
             if (Math.abs(rawDriveForceN) > 1 && wheelBrakeReq < 1 && hbTorqueN < 1 && fMax > 10) {

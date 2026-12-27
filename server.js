@@ -437,6 +437,20 @@ app.put('/api/cars/:carId', requireAuth, async (req, res) => {
   }
 });
 
+function appendLedgerEntry(tx, uid, entry) {
+  const ledgerRef = adminDb.collection('currency_ledger').doc();
+  tx.set(ledgerRef, {
+    uid,
+    currency: 'CR',
+    type: String(entry.type || 'adjustment'),
+    delta: Math.round(Number(entry.delta || 0)),
+    balanceAfter: Math.round(Number(entry.balanceAfter || 0)),
+    reason: String(entry.reason || '').slice(0, 120),
+    refId: String(entry.refId || '').slice(0, 96),
+    createdAt: FieldValue.serverTimestamp()
+  });
+}
+
 // Purchase a visual/chassis/aero part atomically
 app.post('/api/shop/part', requireAuth, async (req, res) => {
   try {
@@ -461,6 +475,13 @@ app.post('/api/shop/part', requireAuth, async (req, res) => {
         credits: nextCredits,
         ownedParts: nextOwned,
         updatedAt: FieldValue.serverTimestamp()
+      });
+      appendLedgerEntry(tx, uid, {
+        type: 'shop_part',
+        delta: -price,
+        balanceAfter: nextCredits,
+        reason: `Purchased part ${partKey}`,
+        refId: partKey
       });
       return serializeProfileDoc({ ...data, credits: nextCredits, ownedParts: nextOwned });
     });
@@ -491,9 +512,11 @@ app.post('/api/shop/tire', requireAuth, async (req, res) => {
 
       const owned = new Set(Array.isArray(pData.ownedTires) ? pData.ownedTires : ['street_eco']);
       let nextCredits = pData.credits;
+      let spent = 0;
       if (!owned.has(tireId) && tire.price > 0) {
         if (pData.credits < tire.price) throw Object.assign(new Error('Insufficient credits'), { status: 400 });
         nextCredits -= tire.price;
+        spent = tire.price;
         owned.add(tireId);
       }
 
@@ -505,6 +528,15 @@ app.post('/api/shop/tire', requireAuth, async (req, res) => {
 
       tx.update(pRef, { credits: nextCredits, ownedTires: nextOwned, updatedAt: FieldValue.serverTimestamp() });
       tx.update(cRef, { tireId, pi, tier, updatedAt: FieldValue.serverTimestamp() });
+      if (spent > 0) {
+        appendLedgerEntry(tx, uid, {
+          type: 'shop_tire',
+          delta: -spent,
+          balanceAfter: nextCredits,
+          reason: `Purchased tire ${tireId}`,
+          refId: `${carId}:${tireId}`
+        });
+      }
       return {
         profile: serializeProfileDoc({ ...pData, credits: nextCredits, ownedTires: nextOwned }),
         car: serializeCarDoc(carId, nextCar)
@@ -548,6 +580,13 @@ app.post('/api/shop/upgrade', requireAuth, async (req, res) => {
 
       tx.update(pRef, { credits: nextCredits, updatedAt: FieldValue.serverTimestamp() });
       tx.update(cRef, { upgrades: nextUpgrades, pi, tier, updatedAt: FieldValue.serverTimestamp() });
+      appendLedgerEntry(tx, uid, {
+        type: 'shop_upgrade',
+        delta: -cost,
+        balanceAfter: nextCredits,
+        reason: `Upgraded ${key} to Lv.${curLvl + 1}`,
+        refId: `${carId}:${key}:${curLvl + 1}`
+      });
       return {
         profile: serializeProfileDoc({ ...pData, credits: nextCredits }),
         car: serializeCarDoc(carId, nextCar)
@@ -613,10 +652,18 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
     const rawMult = Number(body.maxMultiplier);
     const maxMultiplier = Number.isFinite(rawMult) ? Math.min(6, Math.max(1, rawMult)) : 1;
 
+    const participation = 1500;
     const baseReward = [6500, 4800, 3600, 2600, 2000, 1500][position - 1] || 1500;
+    const placement = Math.max(0, baseReward - participation);
     const skillBonus = Math.min(8000, Math.round(skillScore * 0.14));
     const onlineBonus = session.isOnline ? 1500 : 0;
-    const creditsEarned = baseReward + skillBonus + onlineBonus;
+    const creditsEarned = participation + placement + skillBonus + onlineBonus;
+    const rewardBreakdown = {
+      participation,
+      placement,
+      cleanBonus: skillBonus,
+      onlineBonus
+    };
     const xpEarned = Math.min(4800, Math.round((7 - position) * 140 + skillScore * 0.03 + (session.isOnline ? 180 : 0)));
 
     const out = await adminDb.runTransaction(async (tx) => {
@@ -658,10 +705,19 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
         skillScore,
         maxMultiplier,
         creditsEarned,
+        rewardBreakdown,
         xpEarned,
         isOnline: session.isOnline,
         opponentsCount: session.opponentsCount,
         createdAt: FieldValue.serverTimestamp()
+      });
+
+      appendLedgerEntry(tx, uid, {
+        type: 'race_reward',
+        delta: creditsEarned,
+        balanceAfter: nextCredits,
+        reason: `Race P${position} on ${session.trackId} (${session.isOnline ? 'Online' : 'AI'})`,
+        refId: resRef.id
       });
 
       return {
@@ -675,6 +731,7 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
           bestSkillChain: nextBestSkill
         }),
         creditsEarned,
+        rewardBreakdown,
         xpEarned,
         resultId: resRef.id
       };

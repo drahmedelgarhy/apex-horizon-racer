@@ -960,9 +960,9 @@ function computeWheelArchLift(
   let flare = 0;
   let active = 0;
 
-  // Front arch cutout (sleek tight gap, leaving generous smooth painted brow above tire!)
+  // Front arch cutout (tight supercar gap with clearance for clamped bump + roll)
   const rFz = spec.frontRadius + 0.048;
-  const rFy = spec.frontRadius + 0.036 + rideOffset * 0.28;
+  const rFy = spec.frontRadius + 0.048 + rideOffset * 0.28;
   const dFz = (z - zFrontAxle) / rFz;
   if (Math.abs(dFz) < 1.0) {
     const h = Math.sqrt(Math.max(0, 1 - dFz * dFz));
@@ -979,7 +979,7 @@ function computeWheelArchLift(
 
   // Rear arch cutout
   const rRz = spec.rearRadius + 0.052;
-  const rRy = spec.rearRadius + 0.040 + rideOffset * 0.28;
+  const rRy = spec.rearRadius + 0.052 + rideOffset * 0.28;
   const dRz = (z - zRearAxle) / rRz;
   if (Math.abs(dRz) < 1.0) {
     const h = Math.sqrt(Math.max(0, 1 - dRz * dRz));
@@ -1088,8 +1088,8 @@ function evaluateBodyStation(z: number, dims: ComputedDims): BodyStation {
     (1 - smoothstep(cabinEnd - 0.05, cabinEnd + 0.03, t)) *
     (spec.openTop ? 0.34 : 0.26);
 
-  // Keep a smooth painted fender brow >= 0.072m thick above every wheel arch!
-  const yRocker = Math.min(archY, yShoulder - 0.072);
+  // Keep a smooth painted fender brow >= 0.060m thick above every wheel arch!
+  const yRocker = Math.min(archY, yShoulder - 0.060);
   const yWaist = lerp(yFloor + 0.08, yShoulder - 0.05, 0.48);
 
   return {
@@ -1407,8 +1407,8 @@ function buildWheelWellsAndLips(
 
   for (const [za, radius, tireW, trackHalf] of axles) {
     // Tight supercar arch radii strictly matching body arch cutout (never poking above fenders!)
-    const rArchZ = radius + 0.046;
-    const rArchY = radius + 0.035 + dims.rideOffset * 0.28;
+    const rArchZ = radius + (radius < 0.36 ? 0.048 : 0.052);
+    const rArchY = radius + (radius < 0.36 ? 0.047 : 0.051) + dims.rideOffset * 0.28;
     const innerAbsX = Math.max(0.36, trackHalf - tireW * 0.55 - 0.14);
 
     for (const side of [-1, 1] as const) {
@@ -1423,7 +1423,7 @@ function buildWheelWellsAndLips(
         const pz = za - Math.cos(a) * rArchZ;
         const st = evaluateBodyStation(pz, dims);
         const pyRaw = radius + Math.sin(a) * rArchY - 0.012;
-        const py = Math.min(pyRaw, st.yShoulder - 0.068);
+        const py = Math.min(pyRaw, st.yShoulder - 0.056);
         const bodyOuterAbsX = evalFlankX(st, py, dims);
 
         // Liner outer edge strictly recessed INSIDE painted fender (never protruding!)
@@ -1469,7 +1469,7 @@ function buildWheelWellsAndLips(
           const a = (i / segs) * Math.PI;
           const pz = za - Math.cos(a) * (rArchZ + 0.002);
           const st = evaluateBodyStation(pz, dims);
-          const py = Math.min(radius + Math.sin(a) * (rArchY + 0.002) - 0.01, st.yShoulder - 0.064);
+          const py = Math.min(radius + Math.sin(a) * (rArchY + 0.004) - 0.008, st.yShoulder - 0.052);
           const px = side * (evalFlankX(st, py, dims) - 0.004);
           lipPts.push(new THREE.Vector3(px, py, pz));
         }
@@ -3965,12 +3965,13 @@ export function buildCarMesh(car: CarBuild, opts?: BuildCarOptions): BuiltCarRig
   };
 
   const spinWheels = (distanceDelta: number, steerAngle: number): void => {
+    const clampedSteer = clamp(steerAngle, -0.40, 0.40);
     for (let i = 0; i < wheelRigs.length; i++) {
       const w = wheelRigs[i];
       // Negative X rotation moves tire top forward toward -Z
       w.rollGroup.rotation.x -= distanceDelta / w.radius;
       if (w.isFront) {
-        w.knuckle.rotation.y = steerAngle;
+        w.knuckle.rotation.y = clampedSteer;
       }
       const sqList = wheelSquishGroups[i];
       if (sqList.length > 0) {
@@ -3989,35 +3990,59 @@ export function buildCarMesh(car: CarBuild, opts?: BuildCarOptions): BuiltCarRig
     bodyHeave: number,
     groundedMask?: [boolean, boolean, boolean, boolean]
   ): void => {
-    bodyGroup.rotation.x = bodyPitch;
-    bodyGroup.rotation.z = bodyRoll;
-    bodyGroup.position.y = bodyHeave;
+    const clampedPitch = clamp(bodyPitch, -0.022, 0.022);
+    const clampedRoll = clamp(bodyRoll, -0.030, 0.030);
+    const clampedHeave = clamp(bodyHeave, -0.022, 0.018);
+
+    bodyGroup.rotation.x = clampedPitch;
+    bodyGroup.rotation.z = clampedRoll;
+    bodyGroup.position.y = clampedHeave;
+
+    const maxKnuckleRise = 0.034 - Math.abs(clampedRoll) * 0.45;
+    let bumpStopLift = 0;
 
     for (let i = 0; i < 4; i++) {
       const w = wheelRigs[i];
-      const comp = clamp(wheelCompressions[i], -0.14, 0.14);
-      w.knuckle.position.y = w.basePos.y + comp;
-      w.knuckle.rotation.y = wheelSteerAngles[i];
+      const rawComp = clamp(wheelCompressions[i], -0.042, 0.036);
+      const knuckleY = Math.min(w.basePos.y + rawComp, w.basePos.y + maxKnuckleRise);
+      const effectiveComp = knuckleY - w.basePos.y;
+      w.knuckle.position.y = knuckleY;
+      w.knuckle.rotation.y = clamp(wheelSteerAngles[i], -0.40, 0.40);
       w.rollGroup.rotation.x -= wheelSpinDeltas[i];
+
+      // Guard against body heave + roll + pitch ever dropping a painted fender into the tire crown
+      const fenderDeltaY =
+        clampedHeave +
+        w.basePos.x * Math.sin(clampedRoll) -
+        w.basePos.z * Math.sin(clampedPitch);
+      const staticArchGap = w.isFront ? 0.036 : 0.040;
+      const neededLift = effectiveComp - (fenderDeltaY + staticArchGap - 0.006);
+      if (neededLift > bumpStopLift) {
+        bumpStopLift = neededLift;
+      }
 
       const grounded = groundedMask ? groundedMask[i] : true;
       const wMat = w.contactShadow.material as THREE.MeshBasicMaterial;
       w.contactShadow.visible = contactAOEnabled && grounded;
       if (grounded) {
-        const squeeze = clamp(1 - comp * 1.4, 0.85, 1.12);
+        const squeeze = clamp(1 - effectiveComp * 1.4, 0.85, 1.12);
         w.contactShadow.scale.set(squeeze, 1, squeeze);
-        wMat.opacity = clamp(0.78 + comp * 1.6, 0.45, 0.90);
+        wMat.opacity = clamp(0.78 + effectiveComp * 1.6, 0.45, 0.90);
       }
 
       const sqList = wheelSquishGroups[i];
       if (sqList.length > 0) {
         const localRollX = w.isLeft ? -w.rollGroup.rotation.x : w.rollGroup.rotation.x;
-        const loadSquish = grounded ? clamp(0.25 + comp * 5.2, 0.12, 1.0) : 0.0;
+        const loadSquish = grounded ? clamp(0.25 + effectiveComp * 5.2, 0.12, 1.0) : 0.0;
         for (const u of sqList) {
           u.uTireRollX.value = localRollX;
           u.uTireSquish.value = loadSquish;
         }
       }
+    }
+
+    if (bumpStopLift > 0) {
+      bodyGroup.position.y = clampedHeave + Math.min(bumpStopLift, 0.055);
     }
   };
 

@@ -464,6 +464,11 @@ interface ApexShaderUserData {
     uApexAsphRoughMax: { value: number };
     uApexAsphRoughShift: { value: number };
   };
+  __apexTriplanarUniforms?: {
+    uTriCliffMap: { value: THREE.Texture };
+    uTriGroundMap: { value: THREE.Texture };
+    uTriEnabled: { value: number };
+  };
 }
 
 function chainMaterialShader(mat: THREE.Material, key: string, patch: ShaderPatchFn): void {
@@ -1857,6 +1862,246 @@ export function getDirtShoulderTextures(): PBRTextureSet {
     aoMap: makeGrayscaleTextureFromField(aoField, size, THREE.RepeatWrapping, 8, 0)
   };
   return dirtShoulderCache;
+}
+
+// ---------------------------------------------------------------------------
+// 4b. Real Production WebP PBR Asset Loader & Tri-Planar Terrain Shader
+// ---------------------------------------------------------------------------
+
+export interface RealWorldTextures {
+  cliffRockAlbedo: THREE.Texture;
+  cliffRockNormal: THREE.Texture;
+  cliffRockRough: THREE.Texture;
+  mountainGroundAlbedo: THREE.Texture;
+  mountainGroundNormal: THREE.Texture;
+  mountainGroundRough: THREE.Texture;
+  asphaltRoadAlbedo: THREE.Texture;
+  asphaltRoadNormal: THREE.Texture;
+  asphaltRoadRough: THREE.Texture;
+  pineBarkAlbedo: THREE.Texture;
+  pineBarkNormal: THREE.Texture;
+  pineBarkRough: THREE.Texture;
+  pineBough: THREE.Texture;
+  grassTuft: THREE.Texture;
+}
+
+let realWorldTexturesCache: RealWorldTextures | null = null;
+
+function createFallbackDataTexture(
+  r: number,
+  g: number,
+  b: number,
+  a: number,
+  isSRGB: boolean,
+  wrapMode: THREE.Wrapping
+): THREE.DataTexture {
+  const data = new Uint8Array([
+    r, g, b, a,
+    r, g, b, a,
+    r, g, b, a,
+    r, g, b, a
+  ]);
+  const tex = new THREE.DataTexture(data, 2, 2, THREE.RGBAFormat);
+  tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = wrapMode;
+  tex.wrapT = wrapMode;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function loadWebPTexture(
+  loader: THREE.TextureLoader | null,
+  url: string,
+  isSRGB: boolean,
+  wrapMode: THREE.Wrapping,
+  fallbackRgba: [number, number, number, number]
+): THREE.Texture {
+  if (!loader || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return createFallbackDataTexture(
+      fallbackRgba[0],
+      fallbackRgba[1],
+      fallbackRgba[2],
+      fallbackRgba[3],
+      isSRGB,
+      wrapMode
+    );
+  }
+
+  // Use TextureLoader.load() directly so Three.js WebGL2 allocates immutable texStorage2D
+  // ONCE at the decoded WebP dimensions (avoiding glTexSubImage2D overflow from 2x2 placeholders).
+  const tex = loader.load(url);
+  tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = wrapMode;
+  tex.wrapT = wrapMode;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Cached loader for real WebP PBR environment textures under `/textures/*.webp`.
+ * Falls back safely to tiny 2x2 `DataTexture` handles in headless Node verification scripts.
+ */
+export function getRealWorldTextures(): RealWorldTextures {
+  if (realWorldTexturesCache) return realWorldTexturesCache;
+
+  const canLoadBrowser =
+    typeof window !== 'undefined' && typeof Image !== 'undefined' && typeof document !== 'undefined';
+  const loader = canLoadBrowser ? new THREE.TextureLoader() : null;
+
+  realWorldTexturesCache = {
+    cliffRockAlbedo: loadWebPTexture(loader, '/textures/cliff_rock_albedo.webp', true, THREE.RepeatWrapping, [152, 134, 114, 255]),
+    cliffRockNormal: loadWebPTexture(loader, '/textures/cliff_rock_normal.webp', false, THREE.RepeatWrapping, [128, 128, 255, 255]),
+    cliffRockRough: loadWebPTexture(loader, '/textures/cliff_rock_rough.webp', false, THREE.RepeatWrapping, [224, 224, 224, 255]),
+    mountainGroundAlbedo: loadWebPTexture(loader, '/textures/mountain_ground_albedo.webp', true, THREE.RepeatWrapping, [166, 136, 102, 255]),
+    mountainGroundNormal: loadWebPTexture(loader, '/textures/mountain_ground_normal.webp', false, THREE.RepeatWrapping, [128, 128, 255, 255]),
+    mountainGroundRough: loadWebPTexture(loader, '/textures/mountain_ground_rough.webp', false, THREE.RepeatWrapping, [235, 235, 235, 255]),
+    asphaltRoadAlbedo: loadWebPTexture(loader, '/textures/asphalt_road_albedo.webp', true, THREE.RepeatWrapping, [68, 70, 72, 255]),
+    asphaltRoadNormal: loadWebPTexture(loader, '/textures/asphalt_road_normal.webp', false, THREE.RepeatWrapping, [128, 128, 255, 255]),
+    asphaltRoadRough: loadWebPTexture(loader, '/textures/asphalt_road_rough.webp', false, THREE.RepeatWrapping, [215, 215, 215, 255]),
+    pineBarkAlbedo: loadWebPTexture(loader, '/textures/pine_bark_albedo.webp', true, THREE.RepeatWrapping, [92, 64, 48, 255]),
+    pineBarkNormal: loadWebPTexture(loader, '/textures/pine_bark_normal.webp', false, THREE.RepeatWrapping, [128, 128, 255, 255]),
+    pineBarkRough: loadWebPTexture(loader, '/textures/pine_bark_rough.webp', false, THREE.RepeatWrapping, [235, 235, 235, 255]),
+    pineBough: loadWebPTexture(loader, '/textures/pine_bough.webp', true, THREE.ClampToEdgeWrapping, [58, 92, 52, 0]),
+    grassTuft: loadWebPTexture(loader, '/textures/grass_tuft.webp', true, THREE.ClampToEdgeWrapping, [170, 152, 112, 0])
+  };
+  return realWorldTexturesCache;
+}
+
+/**
+ * Injects GPU World-Space Tri-Planar rock & ground blending into a `MeshStandardMaterial`
+ * via composable `onBeforeCompile` chaining (safe with `applyVolumetricHaze`).
+ * Samples `cliffTex` on steep rock walls (`smoothstep(0.84, 0.56, vTriNorm.y)`) and
+ * `groundTex` on gentle hillsides/verges with a dual-scale macro/micro mix (0.045 + 0.011).
+ */
+export function applyTriplanarTerrainShader(
+  mat: THREE.MeshStandardMaterial,
+  cliffTex: THREE.Texture,
+  groundTex: THREE.Texture,
+  enabled: boolean
+): void {
+  const ud = mat.userData as ApexShaderUserData;
+  if (!ud.__apexTriplanarUniforms) {
+    ud.__apexTriplanarUniforms = {
+      uTriCliffMap: { value: cliffTex },
+      uTriGroundMap: { value: groundTex },
+      uTriEnabled: { value: enabled ? 1.0 : 0.0 }
+    };
+  } else {
+    ud.__apexTriplanarUniforms.uTriCliffMap.value = cliffTex;
+    ud.__apexTriplanarUniforms.uTriGroundMap.value = groundTex;
+    ud.__apexTriplanarUniforms.uTriEnabled.value = enabled ? 1.0 : 0.0;
+  }
+
+  if (!enabled) return;
+
+  chainMaterialShader(mat, 'apex_triplanar_terrain_v1', (shader) => {
+    const uniforms = ud.__apexTriplanarUniforms!;
+    shader.uniforms.uTriCliffMap = uniforms.uTriCliffMap;
+    shader.uniforms.uTriGroundMap = uniforms.uTriGroundMap;
+    shader.uniforms.uTriEnabled = uniforms.uTriEnabled;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vTriPos;
+varying vec3 vTriNorm;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+vec4 _wp_tri = vec4( transformed, 1.0 );
+#ifdef USE_BATCHING
+  _wp_tri = batchingMatrix * _wp_tri;
+#endif
+#ifdef USE_INSTANCING
+  _wp_tri = instanceMatrix * _wp_tri;
+#endif
+_wp_tri = modelMatrix * _wp_tri;
+vTriPos = _wp_tri.xyz;
+vec3 _wn_tri = objectNormal;
+#ifdef USE_INSTANCING
+  _wn_tri = mat3( instanceMatrix ) * _wn_tri;
+#endif
+vTriNorm = normalize( mat3( modelMatrix ) * _wn_tri );`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uTriCliffMap;
+uniform sampler2D uTriGroundMap;
+uniform float uTriEnabled;
+varying vec3 vTriPos;
+varying vec3 vTriNorm;
+vec3 _triSample( sampler2D tex, vec3 p, vec3 w, float s ) {
+  vec3 cx = texture2D( tex, p.zy * s ).rgb;
+  vec3 cy = texture2D( tex, p.xz * s ).rgb;
+  vec3 cz = texture2D( tex, p.xy * s ).rgb;
+  return cx * w.x + cy * w.y + cz * w.z;
+}
+float _triHash( vec2 p ) {
+  return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453123 );
+}
+float _triNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix(
+    mix( _triHash( i ), _triHash( i + vec2( 1.0, 0.0 ) ), f.x ),
+    mix( _triHash( i + vec2( 0.0, 1.0 ) ), _triHash( i + vec2( 1.0, 1.0 ) ), f.x ),
+    f.y
+  );
+}`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+if ( uTriEnabled > 0.5 ) {
+  vec3 _tN = normalize( vTriNorm );
+  float _slopeCliff = smoothstep( 0.84, 0.56, _tN.y );
+
+  vec3 _gndCol = vec3( 0.5 );
+  if ( _slopeCliff < 0.98 ) {
+    vec3 _gMicro = texture2D( uTriGroundMap, vTriPos.xz * 0.044 ).rgb;
+    vec3 _gMacro = texture2D( uTriGroundMap, vTriPos.xz * 0.011 + vec2( 0.31, 0.17 ) ).rgb;
+    _gndCol = mix( _gMicro, _gMacro, 0.44 );
+  }
+
+  vec3 _cliffCol = _gndCol;
+  if ( _slopeCliff > 0.02 ) {
+    vec3 _tW = pow( abs( _tN ), vec3( 4.0 ) );
+    _tW /= max( _tW.x + _tW.y + _tW.z, 1e-5 );
+    _cliffCol = _triSample( uTriCliffMap, vTriPos, _tW, 0.036 );
+  }
+
+  vec3 _triBase = mix( _gndCol, _cliffCol, _slopeCliff );
+
+  float _mBreak = _triNoise( vTriPos.xz * 0.0085 + 2.3 );
+  float _strata = sin( vTriPos.y * 0.34 + _mBreak * 4.2 ) * 0.5 + 0.5;
+  float _strataAmt = mix( 0.03, 0.16, _slopeCliff );
+  _triBase *= ( 0.90 + _mBreak * 0.16 + ( _strata - 0.5 ) * _strataAmt );
+
+  // Combine subtly with vertex-color biome tint (coastal sand, limestone peak, gully AO)
+  diffuseColor.rgb = _triBase * mix( vec3( 1.0 ), diffuseColor.rgb * 1.12, 0.78 );
+}`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+if ( uTriEnabled > 0.5 ) {
+  float _rSlope = smoothstep( 0.84, 0.56, normalize( vTriNorm ).y );
+  roughnessFactor = clamp( mix( max( roughnessFactor, 0.88 ), 0.96, _rSlope * 0.72 ), 0.82, 0.98 );
+}`
+      );
+  });
 }
 
 /**

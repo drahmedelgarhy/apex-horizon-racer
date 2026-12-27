@@ -270,6 +270,7 @@ export class RaceEngine {
   private camBlendTimer = 0;
   private time = 0;
   private finishS = 3600;
+  private raceProgressS = 28;
 
   // Race, Launch Control, World Events & Finish Slow-Mo state
   private phase: 'countdown' | 'racing' | 'finished' = 'countdown';
@@ -441,8 +442,12 @@ export class RaceEngine {
 
     this.prevPose = { s: startS, d: startD, h: 0, yaw: 0 };
     this.currPose = { s: startS, d: startD, h: 0, yaw: 0 };
+    this.raceProgressS = startS;
 
-    this.physics = new VehiclePhysics(config.playerCar, startS, startD, this.track.totalLength);
+    this.physics = new VehiclePhysics(config.playerCar, startS, startD, this.track.totalLength, {
+      isClosedLoop: this.track.isClosedLoop,
+      freeHeading360: this.mode === 'freeroam'
+    });
     if (config.driverSettings) {
       this.setDriverSettings(config.driverSettings);
     }
@@ -666,19 +671,62 @@ export class RaceEngine {
         this.stageCameraLock = null;
         this.phase = 'racing';
         this.startAtMs = Date.now() - 10;
-        this.physics.reset(s, d);
-        this.prevPose = { s, d, h: 0, yaw: 0 };
-        this.currPose = { s, d, h: 0, yaw: 0 };
-        this.positionCarOnTrack(this.playerRig.root, s, d, 0, 0, 0, 0);
+        const wrappedS = this.track.isClosedLoop
+          ? ((s % this.track.totalLength) + this.track.totalLength) % this.track.totalLength
+          : s;
+        this.physics.reset(wrappedS, d);
+        this.prevPose = { s: wrappedS, d, h: 0, yaw: 0 };
+        this.currPose = { s: wrappedS, d, h: 0, yaw: 0 };
+        this.raceProgressS = wrappedS;
+        this.positionCarOnTrack(this.playerRig.root, wrappedS, d, 0, 0, 0, 0);
         this.camInitialized = false;
       },
       skipCountdown: () => {
         this.startAtMs = Date.now() - 10;
       },
+      /** Advances real 120Hz physics, tire marks, VFX & camera deterministically for QA capture */
+      simulate: (
+        steps: number,
+        input?: Partial<{ throttle: number; brake: number; steer: number; nitro: boolean; handbrake: boolean }>
+      ) => {
+        const ctrl = {
+          throttle: input?.throttle ?? 0,
+          brake: input?.brake ?? 0,
+          steer: input?.steer ?? 0,
+          nitro: Boolean(input?.nitro),
+          handbrake: Boolean(input?.handbrake)
+        };
+        const n = Math.max(1, Math.min(600, Math.round(steps)));
+        for (let i = 0; i < n; i++) {
+          this.time += FIXED_DT;
+          this.stepFixedPhysics(FIXED_DT, ctrl);
+          if (i % 4 === 3) {
+            this.tireMarks.update(FIXED_DT * 4);
+            this.vfx.update(FIXED_DT * 4);
+          }
+        }
+        if (this.lastPhysOut) {
+          const out = this.lastPhysOut;
+          const curFrame = this.track.queryTrack(out.s, out.d);
+          this.positionCarOnTrack(
+            this.playerRig.root,
+            out.s,
+            out.d,
+            Math.max(0, out.h) + curFrame.roadBumpY,
+            -out.headingSlipRad,
+            out.isAirborne ? THREE.MathUtils.clamp(out.bodyPitch, -0.32, 0.32) : 0,
+            0
+          );
+          this.updateCamera(Math.min(0.25, n * FIXED_DT), true, out.speedMs);
+        }
+      },
       getState: () => ({
         mode: this.mode,
         timeOfDay: this.timeOfDay,
         visualStage: this.visualStage,
+        isClosedLoop: this.track.isClosedLoop,
+        totalLength: Number(this.track.totalLength.toFixed(1)),
+        raceProgressS: Number(this.raceProgressS.toFixed(2)),
         worldEvents: this.track.worldEvents,
         lastSpeedTrapKmh: this.lastSpeedTrapKmh,
         driftZoneScore: Math.round(this.driftZoneScore),
@@ -709,6 +757,12 @@ export class RaceEngine {
               isBraking: this.lastPhysOut.isBraking,
               isReversing: this.lastPhysOut.isReversing,
               isAirborne: this.lastPhysOut.isAirborne,
+              onKerb: this.lastPhysOut.onKerb,
+              kerbIntensity: Number(this.lastPhysOut.kerbIntensity.toFixed(2)),
+              suspBumpImpulse: Number(this.lastPhysOut.suspBumpImpulse.toFixed(2)),
+              brakeScrub: Number(this.lastPhysOut.brakeScrub.toFixed(2)),
+              gravelIntensity: Number(this.lastPhysOut.gravelIntensity.toFixed(2)),
+              impactIntensity: Number(this.lastPhysOut.impactIntensity.toFixed(2)),
               bodyPitch: Number(this.lastPhysOut.bodyPitch.toFixed(4)),
               bodyRoll: Number(this.lastPhysOut.bodyRoll.toFixed(4)),
               bodyHeave: Number(this.lastPhysOut.bodyHeave.toFixed(4)),
@@ -1040,6 +1094,15 @@ export class RaceEngine {
     this.currPose.h = Math.max(0, out.h);
     this.currPose.yaw = -out.headingSlipRad;
 
+    // Cumulative progress across 360° closed loops (prevents reversing across s=0 from triggering finish!)
+    let deltaS = out.s - prevS;
+    if (this.track.isClosedLoop) {
+      const halfL = this.track.totalLength * 0.5;
+      if (deltaS < -halfL) deltaS += this.track.totalLength;
+      else if (deltaS > halfL) deltaS -= this.track.totalLength;
+    }
+    this.raceProgressS += deltaS;
+
     // Audio & event triggers
     if (out.justHitBoost) {
       this.audio.playBoost();
@@ -1063,6 +1126,11 @@ export class RaceEngine {
       this.shakeIntensity = Math.max(this.shakeIntensity, out.landingIntensity * 0.32);
       if (out.airTime > 0.8) {
         this.addSkill('AIRBORNE', Math.round(out.airTime * 380), 0.3);
+      }
+    } else if (out.suspBumpImpulse > 0.16 && !out.isAirborne) {
+      this.audio.playSuspensionBump(out.suspBumpImpulse);
+      if (out.suspBumpImpulse > 0.48 && !this.reduceMotion) {
+        this.shakeIntensity = Math.max(this.shakeIntensity, out.suspBumpImpulse * 0.12);
       }
     }
 
@@ -1096,8 +1164,9 @@ export class RaceEngine {
     // Open-World & Circuit Live World Events (Speed Trap Radar Gate + Coastal Drift Zone)
     if (canDrive && !this.stageCameraLock) {
       const we = this.track.worldEvents;
+      const crossedForwardNormal = Math.abs(out.s - prevS) < 80;
       // 1) Speed Trap Radar Gate
-      if (!this.speedTrapPassed && prevS < we.speedTrapS && out.s >= we.speedTrapS) {
+      if (!this.speedTrapPassed && crossedForwardNormal && prevS < we.speedTrapS && out.s >= we.speedTrapS) {
         this.speedTrapPassed = true;
         const trapKmh = Math.round(out.speedKmh);
         this.lastSpeedTrapKmh = Math.max(this.lastSpeedTrapKmh, trapKmh);
@@ -1261,7 +1330,7 @@ export class RaceEngine {
             }
           }
           const rsmp = this.track.sampleAt(r.s);
-          const gap = out.s - r.s;
+          const gap = this.raceProgressS - r.s;
           const rubber = THREE.MathUtils.clamp(gap * 0.08, -10, 12);
           const curveSlow = Math.max(0.74, 1 - Math.abs(rsmp.curvature) * (18 / r.cornerFactor));
           const nitroBoost = r.nitro ? 7.5 : 0;
@@ -1304,12 +1373,21 @@ export class RaceEngine {
       r.rig.spinWheels(r.speed * fixedDt, 0);
     }
 
-    // End-of-region handling: Free Roam loops seamlessly; Race triggers Finish Slow-Mo Flyby
+    // End-of-region handling: Closed-loop Free Roam drives continuously 360° with ZERO teleport!
     if (this.mode === 'freeroam') {
-      if (canDrive && out.s >= this.finishS - 20) {
+      if (this.track.isClosedLoop) {
+        if (canDrive && prevS > this.track.totalLength - 90 && out.s < 90) {
+          this.speedTrapPassed = false;
+          this.driftZoneActive = false;
+          this.driftZoneDone = false;
+          this.driftZoneScore = 0;
+          this.triggerWorldBanner('🔄 لفة جديدة في العالم الحر — تحديات الرادار والانزلاق جاهزة!', 3.2);
+        }
+      } else if (canDrive && out.s >= this.finishS - 20) {
         this.physics.reset(40, 0);
         this.prevPose = { s: 40, d: 0, h: 0, yaw: 0 };
         this.currPose = { s: 40, d: 0, h: 0, yaw: 0 };
+        this.raceProgressS = 40;
         this.speedTrapPassed = false;
         this.driftZoneActive = false;
         this.driftZoneDone = false;
@@ -1317,7 +1395,7 @@ export class RaceEngine {
         this.camInitialized = false;
         this.triggerWorldBanner('🔄 جولة جديدة في العالم الحر — تحديات الرادار والانزلاق جاهزة!', 3.2);
       }
-    } else if (canDrive && out.s >= this.finishS && !this.finishNotified) {
+    } else if (canDrive && this.raceProgressS >= this.finishS && !this.finishNotified) {
       this.finishNotified = true;
       this.phase = 'finished';
       this.finishSlowMoTimer = 1.35;
@@ -1333,7 +1411,7 @@ export class RaceEngine {
   }
 
   private getCurrentPosition(): number {
-    const myS = this.lastPhysOut?.s ?? 0;
+    const myS = this.raceProgressS;
     let pos = 1;
     for (const r of this.rivals) {
       if (r.s > myS) pos++;
@@ -1484,12 +1562,21 @@ export class RaceEngine {
       distBack = (isClose ? 5.9 : 8.2) + Math.min(isClose ? 1.4 : 2.3, speedMs * 0.02) + boostPull;
       const lift = (isClose ? 1.98 : 2.85) + (isAirborne ? 0.4 : 0);
 
-      // Blend 65% road direction + 35% true car heading so drifts look dramatic yet road ahead stays clear!
+      // 360°-aware follow direction: blends 58% road + 42% car heading on normal corners/drifts,
+      // and transitions smoothly to 100% car heading during Free-Roam U-turns / 180° spins!
+      const headingDot = this.scratchCarFwd.dot(smp.tangent);
+      const turnBlend = THREE.MathUtils.clamp((0.72 - headingDot) / 0.52, 0, 1);
+      const carW = THREE.MathUtils.lerp(0.42, 1.0, turnBlend);
+      const tanW = 1 - carW;
       const followDir = this.scratchNegTan
         .copy(smp.tangent)
-        .multiplyScalar(0.65)
-        .addScaledVector(this.scratchCarFwd, 0.35)
-        .normalize();
+        .multiplyScalar(tanW)
+        .addScaledVector(this.scratchCarFwd, carW);
+      if (followDir.lengthSq() < 1e-4) {
+        followDir.copy(this.scratchCarFwd);
+      } else {
+        followDir.normalize();
+      }
 
       this.camDesiredPos
         .copy(carPos)
@@ -1500,8 +1587,11 @@ export class RaceEngine {
         .addScaledVector(followDir, 18)
         .addScaledVector(smp.up, isClose ? 1.0 : 1.12);
 
-      // ANTI-OCCLUSION: Check track corridor & elevation AT THE CAMERA'S OWN ARC POSITION (s - distBack)!
-      const camSmp = this.track.sampleAt(Math.max(0, s - distBack));
+      // ANTI-OCCLUSION: Check track corridor & elevation AT THE CAMERA'S OWN ARC POSITION (wrapping cleanly on closed loops!)
+      const alongDot = followDir.dot(smp.tangent);
+      const rawCamS = s - distBack * alongDot;
+      const camS = this.track.isClosedLoop ? rawCamS : Math.max(0, rawCamS);
+      const camSmp = this.track.sampleAt(camS);
       const offsetAtCam = this.scratchCamOffset.copy(this.camDesiredPos).sub(camSmp.pos);
       const latDist = offsetAtCam.dot(camSmp.right);
       const maxCamLat = camSmp.width * 0.5 + 2.6;
@@ -1615,14 +1705,26 @@ export class RaceEngine {
       this.accumulator = FIXED_DT * 0.5;
     }
 
-    // Smoothly interpolate visual car pose between previous & current physics step
+    // Smoothly interpolate visual car pose between previous & current physics step (wrapped seamlessly across closed loops & ±π yaw!)
     const alpha = THREE.MathUtils.clamp(this.accumulator / FIXED_DT, 0, 1);
     const out = this.lastPhysOut;
     if (out) {
-      const visS = THREE.MathUtils.lerp(this.prevPose.s, this.currPose.s, alpha);
+      let visS: number;
+      if (this.track.isClosedLoop) {
+        const L = this.track.totalLength;
+        let ds = this.currPose.s - this.prevPose.s;
+        if (ds < -L * 0.5) ds += L;
+        else if (ds > L * 0.5) ds -= L;
+        visS = (((this.prevPose.s + ds * alpha) % L) + L) % L;
+      } else {
+        visS = THREE.MathUtils.lerp(this.prevPose.s, this.currPose.s, alpha);
+      }
       const visD = THREE.MathUtils.lerp(this.prevPose.d, this.currPose.d, alpha);
       const visH = THREE.MathUtils.lerp(this.prevPose.h, this.currPose.h, alpha);
-      const visYaw = THREE.MathUtils.lerp(this.prevPose.yaw, this.currPose.yaw, alpha);
+      let dyaw = this.currPose.yaw - this.prevPose.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      const visYaw = this.prevPose.yaw + dyaw * alpha;
       const curFrame = this.track.queryTrack(visS, visD);
       const airPitch = out.isAirborne ? THREE.MathUtils.clamp(out.bodyPitch, -0.32, 0.32) : 0;
 
@@ -1666,7 +1768,7 @@ export class RaceEngine {
       this.sun.position.copy(carWorld).addScaledVector(this.lighting.sunDir, 115);
       this.sun.target.position.copy(carWorld);
 
-      // Update multi-layer engine, tire screech, dirt/wet surface, canyon/tunnel & cockpit audio
+      // Update multi-layer engine, tire rolling, kerb rumble, brake scrub, gravel/wet surface & cockpit audio
       let peakSlip = 0;
       let onDirt = false;
       let onWet = false;
@@ -1693,7 +1795,11 @@ export class RaceEngine {
           inTunnel: this.inTunnel,
           inCockpit: this.cameraMode === 'cockpit',
           redlineLimiter: this.phase === 'countdown' && this.launchOverRev,
-          throttleLevel: ctrl.throttle
+          throttleLevel: ctrl.throttle,
+          onKerb: out.onKerb,
+          kerbIntensity: out.kerbIntensity,
+          brakeScrub: out.brakeScrub,
+          gravelIntensity: out.gravelIntensity
         }
       );
 
@@ -1731,6 +1837,7 @@ export class RaceEngine {
       const o = this.lastPhysOut;
       const countdownNum = Math.max(0, Math.ceil((this.startAtMs - Date.now()) / 1000));
       const curFrame = this.track.queryTrack(o.s, o.d);
+      const hudProgressS = this.mode === 'freeroam' ? o.s : Math.max(0, this.raceProgressS);
 
       this.config.onHUD({
         mode: this.mode,
@@ -1756,8 +1863,8 @@ export class RaceEngine {
         inTunnel: this.inTunnel,
         position: this.getCurrentPosition(),
         totalRacers: this.rivals.length + 1,
-        distanceLeftM: Math.max(0, Math.round(this.finishS - o.s)),
-        progressPct: Math.min(100, (o.s / this.finishS) * 100),
+        distanceLeftM: Math.max(0, Math.round(this.finishS - hudProgressS)),
+        progressPct: Math.max(0, Math.min(100, (hudProgressS / this.finishS) * 100)),
         elapsedMs: this.raceElapsedMs,
         skillScore: this.skillScore,
         skillMult: this.skillMult,

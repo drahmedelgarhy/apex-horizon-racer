@@ -11,11 +11,9 @@ import {
   createNormalMapFromHeight,
   createPostPipeline,
   fbm2D,
-  getAsphaltTextures,
   getBrushedMetalTextures,
   getCarbonTextures,
-  getCliffRockTextures,
-  getDirtShoulderTextures,
+  getRealWorldTextures,
   seededHash2D,
   setupAtmosphere,
   type AtmosphereHandle,
@@ -61,7 +59,6 @@ interface ShowroomLightingSpec {
 }
 
 const WATER_COLOR = 0x1576a1;
-const CLIFF_BASE_COLOR = 0x8d674a;
 const TOD_LIGHTING: Record<ShowroomTimeOfDay, ShowroomLightingSpec> = {
   sunrise: {
     skyTop: 0x3b6cb5,
@@ -346,129 +343,235 @@ function createPitCurbTexture(res: LocalResources): THREE.CanvasTexture {
   return trackTex(res, tex);
 }
 
-function createBarkTexture(res: LocalResources): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-  const img = ctx.createImageData(128, 128);
-  for (let y = 0; y < 128; y++) {
-    for (let x = 0; x < 128; x++) {
-      const n = fbm2D(x / 10, y / 34, 3, 5101);
-      const fine = seededHash2D(x, y, 5113);
-      const s = 0.65 + n * 0.55 + (fine - 0.5) * 0.14;
-      const idx = (y * 128 + x) * 4;
-      img.data[idx] = Math.min(255, Math.round(92 * s));
-      img.data[idx + 1] = Math.min(255, Math.round(62 * s));
-      img.data[idx + 2] = Math.min(255, Math.round(42 * s));
-      img.data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return trackTex(res, tex);
+function applyShowroomWindSway(
+  mat: THREE.MeshStandardMaterial,
+  amplitude: number,
+  heightWeightScale: number,
+  tag: string
+): { value: number } {
+  const uWindTime = { value: 0 };
+  const prevCompile = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${prevKey()}|apexShowroomWind_${tag}`;
+  mat.onBeforeCompile = (shader, renderer) => {
+    prevCompile(shader, renderer);
+    shader.uniforms.uWindTime = uWindTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWindTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec3 _iPos = vec3(0.0);
+        #ifdef USE_INSTANCING
+          _iPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #endif
+        float _wm = clamp(max(0.0, position.y) * ${heightWeightScale.toFixed(4)}, 0.0, 1.4);
+        float _wp = uWindTime * 1.3 + _iPos.x * 0.16 + _iPos.z * 0.14 + position.y * 0.25;
+        transformed.x += sin(_wp) * ${amplitude.toFixed(4)} * _wm;
+        transformed.z += cos(_wp * 0.8 + 1.2) * ${(amplitude * 0.65).toFixed(4)} * _wm;`
+      );
+  };
+  mat.needsUpdate = true;
+  return uWindTime;
 }
 
-function createPineCrownGeometry(res: LocalResources): THREE.BufferGeometry {
+function buildRealisticShowroomPine(res: LocalResources): {
+  trunkGeo: THREE.BufferGeometry;
+  crownGeo: THREE.BufferGeometry;
+} {
+  // Proportional coastal pine (~6.8m crown, 5.8m tapered trunk)
+  const trunkGeo = new THREE.CylinderGeometry(0.035, 0.19, 5.8, 7, 3, true);
+  trunkGeo.translate(0, 2.9, 0);
+  const tPos = trunkGeo.attributes.position as THREE.BufferAttribute;
+  const tUv = trunkGeo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < tPos.count; i++) {
+    const y = tPos.getY(i);
+    const t = THREE.MathUtils.clamp(y / 5.8, 0, 1);
+    tPos.setXYZ(
+      i,
+      tPos.getX(i) + Math.sin(t * Math.PI * 1.25) * 0.08,
+      y,
+      tPos.getZ(i) + Math.cos(t * Math.PI * 0.85) * 0.04 * t
+    );
+    tUv.setXY(i, tUv.getX(i) * 1.5, t * 4.0);
+  }
+  trunkGeo.computeVertexNormals();
+  trackGeo(res, trunkGeo);
+
   const parts: THREE.BufferGeometry[] = [];
-  const clusters: Array<{
-    x: number;
-    y: number;
-    z: number;
-    rx: number;
-    ry: number;
-    rz: number;
-    rotY: number;
-    tilt: number;
-    shade: number;
-    seed: number;
-  }> = [
-    // Lower wide drooping bough whorl (proportional to showroom trunks)
-    { x: 0.85, y: 2.35, z: 0.2, rx: 1.72, ry: 0.72, rz: 1.45, rotY: 0.2, tilt: 0.14, shade: 0.74, seed: 11 },
-    { x: -0.74, y: 2.52, z: 0.58, rx: 1.62, ry: 0.68, rz: 1.35, rotY: 2.2, tilt: 0.12, shade: 0.77, seed: 23 },
-    { x: -0.14, y: 2.75, z: -0.84, rx: 1.65, ry: 0.70, rz: 1.40, rotY: 4.3, tilt: 0.15, shade: 0.75, seed: 37 },
-    // Mid-crown asymmetric lateral boughs
-    { x: 0.52, y: 3.92, z: -0.55, rx: 1.45, ry: 0.74, rz: 1.25, rotY: 1.0, tilt: 0.08, shade: 0.90, seed: 53 },
-    { x: -0.56, y: 4.18, z: 0.36, rx: 1.38, ry: 0.72, rz: 1.18, rotY: 3.4, tilt: 0.09, shade: 0.93, seed: 67 },
-    { x: 0.12, y: 4.60, z: 0.46, rx: 1.22, ry: 0.70, rz: 1.08, rotY: 5.1, tilt: 0.06, shade: 0.99, seed: 83 },
-    // Sunlit asymmetric upper needle tuft
-    { x: 0.06, y: 5.65, z: -0.05, rx: 1.12, ry: 1.02, rz: 1.04, rotY: 0.6, tilt: 0.03, shade: 1.09, seed: 97 }
-  ];
-
-  for (const cl of clusters) {
-    const geo = new THREE.IcosahedronGeometry(1.0, 1);
-    const pAttr = geo.attributes.position as THREE.BufferAttribute;
-    const cols = new Float32Array(pAttr.count * 3);
-    for (let i = 0; i < pAttr.count; i++) {
-      let x = pAttr.getX(i);
-      let y = pAttr.getY(i);
-      let z = pAttr.getZ(i);
-
-      const ang = Math.atan2(z, x);
-      const lobe = 0.82 + 0.28 * Math.sin(ang * 5.0 + cl.seed) * (1.0 - Math.abs(y) * 0.65);
-      const jitter = 0.88 + 0.26 * fbm2D(x * 1.9 + cl.seed, z * 1.9 + y * 1.3, 2, 4100 + cl.seed * 7);
-      const droop = y < 0 ? Math.hypot(x, z) * -0.18 : 0;
-
-      x *= cl.rx * lobe * jitter;
-      y = (y * cl.ry + droop) * (y < -0.2 ? 0.72 : 1.0);
-      z *= cl.rz * lobe * jitter;
-      pAttr.setXYZ(i, x, y, z);
-
-      const radialNorm = THREE.MathUtils.clamp(Math.hypot(x / cl.rx, z / cl.rz), 0, 1.2);
-      const topNorm = THREE.MathUtils.clamp((pAttr.getY(i) / cl.ry + 1) * 0.5, 0, 1);
-      const ao = cl.shade * (0.56 + 0.34 * topNorm + 0.16 * radialNorm);
-      cols[i * 3] = Math.min(1.12, ao * (0.88 + 0.12 * topNorm));
-      cols[i * 3 + 1] = Math.min(1.18, ao * 1.05);
-      cols[i * 3 + 2] = Math.min(1.0, ao * (0.82 - 0.08 * topNorm));
-    }
+  const addBough = (
+    baseY: number,
+    az: number,
+    length: number,
+    halfWidth: number,
+    pitch: number,
+    rollX: number,
+    tierShade: number,
+    droopAmt: number
+  ) => {
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array([
+      -0.08, 0.06, -halfWidth * 0.78,
+      -0.08, -0.05, halfWidth * 0.78,
+      length * 0.50, droopAmt * 0.30 + 0.14, -halfWidth,
+      length * 0.50, droopAmt * 0.30 + 0.10, halfWidth,
+      length, droopAmt - 0.08, -halfWidth * 0.72,
+      length, droopAmt - 0.10, halfWidth * 0.72
+    ]);
+    const uvs = new Float32Array([
+      0.03, 0.05,
+      0.03, 0.95,
+      0.50, 0.04,
+      0.50, 0.96,
+      0.97, 0.10,
+      0.97, 0.90
+    ]);
+    const cols = new Float32Array([
+      0.54 * tierShade, 0.57 * tierShade, 0.52 * tierShade,
+      0.54 * tierShade, 0.57 * tierShade, 0.52 * tierShade,
+      0.85 * tierShade, 0.89 * tierShade, 0.81 * tierShade,
+      0.85 * tierShade, 0.89 * tierShade, 0.81 * tierShade,
+      1.04 * tierShade, 1.07 * tierShade, 0.96 * tierShade,
+      1.04 * tierShade, 1.07 * tierShade, 0.96 * tierShade
+    ]);
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    geo.rotateZ(cl.tilt);
-    geo.rotateY(cl.rotY);
-    geo.translate(cl.x, cl.y, cl.z);
-    geo.computeVertexNormals();
+    geo.setIndex([0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5]);
+    geo.rotateX(rollX);
+    geo.rotateZ(pitch);
+    geo.rotateY(az);
+    const tt = THREE.MathUtils.clamp(baseY / 5.8, 0, 1);
+    geo.translate(
+      Math.sin(tt * Math.PI * 1.25) * 0.08,
+      baseY,
+      Math.cos(tt * Math.PI * 0.85) * 0.04 * tt
+    );
+    const norms = new Float32Array(18);
+    const pAttr = geo.attributes.position as THREE.BufferAttribute;
+    const nv = new THREE.Vector3();
+    for (let i = 0; i < 6; i++) {
+      nv.set(pAttr.getX(i), Math.max(0.38, (pAttr.getY(i) - 1.2) * 0.30 + 0.5), pAttr.getZ(i)).normalize();
+      norms[i * 3] = nv.x;
+      norms[i * 3 + 1] = nv.y;
+      norms[i * 3 + 2] = nv.z;
+    }
+    geo.setAttribute('normal', new THREE.BufferAttribute(norms, 3));
     parts.push(geo);
+  };
+
+  for (let k = 0; k < 6; k++) {
+    const az = (k / 6) * Math.PI * 2 + (seededHash2D(k, 0, 9103) - 0.5) * 0.24;
+    addBough(1.45 + (k % 2) * 0.20, az, 2.25 + seededHash2D(k, 1, 9109) * 0.3, 1.20, -0.64, (k % 2 === 0 ? 1 : -1) * 0.34, 0.85, -0.38);
+  }
+  for (let k = 0; k < 3; k++) {
+    addBough(1.75, (k / 3) * Math.PI * 2 + 0.5, 1.85, 1.05, -0.42, 0.92, 0.80, -0.22);
+  }
+  for (let k = 0; k < 6; k++) {
+    const az = (k / 6) * Math.PI * 2 + 0.44 + (seededHash2D(k, 2, 9127) - 0.5) * 0.22;
+    addBough(2.45 + (k % 2) * 0.20, az, 1.92 + seededHash2D(k, 3, 9133) * 0.26, 1.05, -0.58, (k % 2 === 0 ? -1 : 1) * 0.36, 0.91, -0.30);
+  }
+  for (let k = 0; k < 3; k++) {
+    addBough(2.75, (k / 3) * Math.PI * 2 + 1.0, 1.55, 0.92, -0.35, -0.92, 0.86, -0.18);
+  }
+  for (let k = 0; k < 5; k++) {
+    const az = (k / 5) * Math.PI * 2 + 0.95;
+    addBough(3.55 + (k % 2) * 0.18, az, 1.55, 0.90, -0.48, (k % 2 === 0 ? 1 : -1) * 0.38, 0.97, -0.22);
+  }
+  for (let k = 0; k < 4; k++) {
+    const az = (k / 4) * Math.PI * 2 + 0.35;
+    addBough(4.65 + (k % 2) * 0.15, az, 1.15, 0.72, -0.28, (k % 2 === 0 ? -1 : 1) * 0.44, 1.03, -0.12);
+  }
+  for (let k = 0; k < 3; k++) {
+    addBough(5.55, (k / 3) * Math.PI * 2 + 0.3, 1.38, 0.62, 1.08, 1.02, 1.08, 0.02);
+  }
+
+  const crownGeo = mergeSimpleGeometries(parts);
+  for (const p of parts) p.dispose();
+  trackGeo(res, crownGeo);
+  return { trunkGeo, crownGeo };
+}
+
+function createCrossedGrassGeometry(res: LocalResources): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 3; k++) {
+    const plane = new THREE.PlaneGeometry(1.05, 0.95, 1, 2);
+    const p = plane.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const py = p.getY(i) + 0.42;
+      const bend = Math.max(0, py) * 0.16;
+      p.setXYZ(i, p.getX(i), py, bend * bend * 0.85);
+    }
+    plane.rotateY((k / 3) * Math.PI + 0.18 * k);
+    plane.computeVertexNormals();
+    parts.push(plane);
   }
   const merged = mergeSimpleGeometries(parts);
   for (const p of parts) p.dispose();
   return trackGeo(res, merged);
 }
 
-function createStratifiedRidgeGeometry(res: LocalResources, seed: number): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const tiers = [
-    { rx: 1.0, rz: 0.55, h: 0.42, y: 0.18 },
-    { rx: 0.8, rz: 0.46, h: 0.36, y: 0.50 },
-    { rx: 0.58, rz: 0.36, h: 0.28, y: 0.78 }
-  ];
-  for (let l = 0; l < tiers.length; l++) {
-    const sp = tiers[l];
-    const cyl = new THREE.CylinderGeometry(sp.rx * 0.86, sp.rx, sp.h, 18, 2);
-    const pAttr = cyl.attributes.position as THREE.BufferAttribute;
-    const uvAttr = cyl.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < pAttr.count; i++) {
-      const x = pAttr.getX(i);
-      const y = pAttr.getY(i);
-      const z = pAttr.getZ(i);
-      const ang = Math.atan2(z, x);
-      const rad = Math.hypot(x, z);
-      if (rad > 0.02) {
-        const n = fbm2D(Math.cos(ang) * 2.0 + seed * 3.7, Math.sin(ang) * 2.0 + l * 1.4, 3, 4421 + seed * 19);
-        const step = Math.sin((y + sp.y) * 14) * 0.024;
-        const sr = 0.82 + n * 0.28 + step;
-        pAttr.setXYZ(i, x * sr, y + (n - 0.5) * 0.04, z * (sp.rz / sp.rx) * sr);
-      }
-      uvAttr.setXY(i, (ang / (Math.PI * 2) + 0.5) * 2.4, (y + sp.y) * 1.4);
-    }
-    cyl.translate((seededHash2D(l, seed, 4481) - 0.5) * 0.05, sp.y, 0);
-    cyl.computeVertexNormals();
-    parts.push(cyl);
+function createFracturedRidgeGeometry(res: LocalResources, seed: number): THREE.BufferGeometry {
+  const base = new THREE.IcosahedronGeometry(1.0, 2);
+  const pAttr = base.attributes.position as THREE.BufferAttribute;
+  const planes: Array<{ nx: number; ny: number; nz: number; d: number }> = [];
+  for (let p = 0; p < 7; p++) {
+    const a = seededHash2D(p, seed, 4421) * Math.PI * 2;
+    const e = (seededHash2D(p, seed, 4441) - 0.32) * 1.35;
+    const nx = Math.cos(a) * Math.cos(e);
+    const ny = Math.sin(e);
+    const nz = Math.sin(a) * Math.cos(e);
+    const len = Math.max(1e-4, Math.hypot(nx, ny, nz));
+    planes.push({ nx: nx / len, ny: ny / len, nz: nz / len, d: 0.54 + seededHash2D(p, seed, 4463) * 0.32 });
   }
-  const merged = mergeSimpleGeometries(parts);
-  for (const p of parts) p.dispose();
-  return trackGeo(res, merged);
+  for (let i = 0; i < pAttr.count; i++) {
+    let x = pAttr.getX(i);
+    let y = pAttr.getY(i);
+    let z = pAttr.getZ(i);
+    const n = fbm2D(x * 1.7 + seed * 3.1, z * 1.7 + y * 1.2 + seed * 1.3, 2, 4481 + seed * 19);
+    const r = 0.86 + n * 0.30;
+    x *= r * 1.08;
+    y *= r * 0.88;
+    z *= r * 0.65;
+    for (const pl of planes) {
+      const dist = x * pl.nx + y * pl.ny + z * pl.nz;
+      if (dist > pl.d) {
+        const push = (dist - pl.d) * 0.85;
+        x -= pl.nx * push;
+        y -= pl.ny * push;
+        z -= pl.nz * push;
+      }
+    }
+    if (y < -0.45) y = -0.45 + (y + 0.45) * 0.2;
+    pAttr.setXYZ(i, x, y + 0.42, z);
+  }
+  const ni = base.toNonIndexed();
+  base.dispose();
+  ni.computeVertexNormals();
+  const pos = ni.attributes.position as THREE.BufferAttribute;
+  const norm = ni.attributes.normal as THREE.BufferAttribute;
+  const uvs = new Float32Array(pos.count * 2);
+  const uvScale = 2.6;
+  for (let i = 0; i < pos.count; i += 3) {
+    const nx = Math.abs(norm.getX(i) + norm.getX(i + 1) + norm.getX(i + 2));
+    const ny = Math.abs(norm.getY(i) + norm.getY(i + 1) + norm.getY(i + 2));
+    const nz = Math.abs(norm.getZ(i) + norm.getZ(i + 1) + norm.getZ(i + 2));
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      if (nx >= ny && nx >= nz) {
+        uvs[idx * 2] = pos.getZ(idx) * uvScale;
+        uvs[idx * 2 + 1] = pos.getY(idx) * uvScale;
+      } else if (nz >= nx && nz >= ny) {
+        uvs[idx * 2] = pos.getX(idx) * uvScale;
+        uvs[idx * 2 + 1] = pos.getY(idx) * uvScale;
+      } else {
+        uvs[idx * 2] = pos.getX(idx) * uvScale;
+        uvs[idx * 2 + 1] = pos.getZ(idx) * uvScale;
+      }
+    }
+  }
+  ni.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return trackGeo(res, ni);
 }
 
 function disposeObjectHierarchy(root: THREE.Object3D): void {
@@ -503,6 +606,9 @@ export class CarShowroom {
   private envTex: THREE.Texture | null = null;
   private oceanHandle: CausticOceanHandle;
   private pineLeavesMat: THREE.MeshStandardMaterial;
+  private grassMat: THREE.MeshStandardMaterial;
+  private pineWindUniform: { value: number };
+  private grassWindUniform: { value: number };
   private ridgeMat: THREE.MeshStandardMaterial;
   private res: LocalResources = { textures: [], geometries: [], materials: [] };
 
@@ -576,11 +682,8 @@ export class CarShowroom {
     // Atmosphere & realistic outdoor HDR PMREM reflections
     this.rebuildAtmosphereAndEnv();
 
-    // Shared PBR textures from pbrMaterials.ts
-    const paddockTex = getAsphaltTextures('paddock');
-    const dirtTex = getDirtShoulderTextures();
-    const cliffTex = getCliffRockTextures(CLIFF_BASE_COLOR);
-    const stoneWallTex = getCliffRockTextures(0x887867);
+    // Real production WebP PBR environment maps + shared architectural PBR maps
+    const realTex = getRealWorldTextures();
     const brushedTex = getBrushedMetalTextures();
     const carbonTex = getCarbonTextures();
 
@@ -589,28 +692,24 @@ export class CarShowroom {
     const bayMarkTex = createBayMarkingsTexture(this.res);
     const fasciaTex = createFasciaSignTexture(this.res);
     const pitCurbTex = createPitCurbTexture(this.res);
-    const barkTex = createBarkTexture(this.res);
 
     const asphaltMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      map: paddockTex.map,
-      normalMap: paddockTex.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: paddockTex.roughnessMap,
+      color: 0xd0d4da,
+      map: realTex.asphaltRoadAlbedo,
+      normalMap: realTex.asphaltRoadNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: realTex.asphaltRoadRough,
       roughness: 1.0,
-      aoMap: paddockTex.aoMap,
-      aoMapIntensity: 0.78,
       metalness: 0.05
     }));
 
     const dirtMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      map: dirtTex.map,
-      normalMap: dirtTex.normalMap,
-      normalScale: new THREE.Vector2(1.0, 1.0),
-      roughnessMap: dirtTex.roughnessMap,
+      map: realTex.mountainGroundAlbedo,
+      normalMap: realTex.mountainGroundNormal,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      roughnessMap: realTex.mountainGroundRough,
       roughness: 1.0,
-      aoMap: dirtTex.aoMap,
-      aoMapIntensity: 0.75,
-      metalness: 0.02
+      metalness: 0.01
     }));
 
     const concreteMat = trackMat(this.res, new THREE.MeshStandardMaterial({
@@ -658,7 +757,7 @@ export class CarShowroom {
 
     // 1) PBR Asphalt Paddock Forecourt (flush up to z = -16.8 overlook wall — NO turntable circle!)
     const forecourtGeo = trackGeo(this.res, new THREE.PlaneGeometry(54, 38));
-    scalePlaneUVs(forecourtGeo, 10, 7.2);
+    scalePlaneUVs(forecourtGeo, 11, 7.6);
     forecourtGeo.rotateX(-Math.PI / 2);
     const forecourt = new THREE.Mesh(forecourtGeo, asphaltMat);
     forecourt.position.set(0, 0, 2.2);
@@ -839,18 +938,17 @@ export class CarShowroom {
 
     // 3) Scenic Stone Retaining Wall & Coastal Overlook Guardrail (radius >= 16m, completely unobstructed!)
     const stoneWallMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      map: stoneWallTex.map,
-      normalMap: stoneWallTex.normalMap,
-      normalScale: new THREE.Vector2(1.2, 1.2),
-      roughnessMap: stoneWallTex.roughnessMap,
+      color: 0xe6ddd2,
+      map: realTex.cliffRockAlbedo,
+      normalMap: realTex.cliffRockNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: realTex.cliffRockRough,
       roughness: 1.0,
-      aoMap: stoneWallTex.aoMap,
-      aoMapIntensity: 0.85,
       metalness: 0.02
     }));
 
     const wallGeo = trackGeo(this.res, new THREE.BoxGeometry(48, 1.05, 0.78));
-    scalePlaneUVs(wallGeo, 9, 1);
+    scalePlaneUVs(wallGeo, 10, 0.8);
     const frontWall = new THREE.Mesh(wallGeo, stoneWallMat);
     frontWall.position.set(0, 0.525, -16.8);
     frontWall.castShadow = true;
@@ -870,15 +968,14 @@ export class CarShowroom {
 
     // Coastal cliff face dropping beneath the overlook terrace down into the ocean
     const bluffGeo = trackGeo(this.res, new THREE.BoxGeometry(110, 26, 20));
-    scalePlaneUVs(bluffGeo, 6, 3);
+    scalePlaneUVs(bluffGeo, 8, 2.2);
     const cliffMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      map: cliffTex.map,
-      normalMap: cliffTex.normalMap,
-      normalScale: new THREE.Vector2(1.3, 1.3),
-      roughnessMap: cliffTex.roughnessMap,
+      color: 0xf2eee8,
+      map: realTex.cliffRockAlbedo,
+      normalMap: realTex.cliffRockNormal,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: realTex.cliffRockRough,
       roughness: 1.0,
-      aoMap: cliffTex.aoMap,
-      aoMapIntensity: 0.85,
       metalness: 0.02
     }));
     const bluff = new THREE.Mesh(bluffGeo, cliffMat);
@@ -903,21 +1000,20 @@ export class CarShowroom {
     ocean.position.set(0, -24, -460);
     this.scene.add(ocean);
 
-    // 5) Distant Stratified Mountain Ridges (NO green cone hills!)
+    // 5) Distant Fractured Angular Coastal Mountain Ridges (REAL WebP cliff_rock PBR!)
     this.ridgeMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      map: cliffTex.map,
-      normalMap: cliffTex.normalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      roughnessMap: cliffTex.roughnessMap,
+      color: 0xeee9e2,
+      map: realTex.cliffRockAlbedo,
+      normalMap: realTex.cliffRockNormal,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: realTex.cliffRockRough,
       roughness: 1.0,
-      aoMap: cliffTex.aoMap,
-      aoMapIntensity: 0.8,
       metalness: 0.02
     }));
     applyVolumetricHaze(this.ridgeMat, this.quality.volumetricFog, FOG_COLOR, SUN_DIR);
 
-    const ridgeGeoA = createStratifiedRidgeGeometry(this.res, 1);
-    const ridgeGeoB = createStratifiedRidgeGeometry(this.res, 2);
+    const ridgeGeoA = createFracturedRidgeGeometry(this.res, 1);
+    const ridgeGeoB = createFracturedRidgeGeometry(this.res, 2);
     const ridgeSpecs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; b?: boolean }> = [
       { x: -160, y: -26, z: -240, sx: 95, sy: 68, sz: 78, ry: 0.3 },
       { x: -88, y: -24, z: -290, sx: 88, sy: 54, sz: 68, ry: -0.25, b: true },
@@ -936,20 +1032,26 @@ export class CarShowroom {
       this.scene.add(m);
     }
 
-    // 6) Multi-Tier Sculpted Pine Trees with Backlit Foliage SSS flanking the overlook
-    const trunkGeo = trackGeo(this.res, new THREE.CylinderGeometry(0.18, 0.32, 3.2, 7));
+    // 6) Realistic Multi-Branch Alpha-Cutout Conifer Pine Trees flanking the coastal overlook
+    const { trunkGeo, crownGeo } = buildRealisticShowroomPine(this.res);
     const trunkMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      map: barkTex,
-      roughness: 0.94,
+      map: realTex.pineBarkAlbedo,
+      normalMap: realTex.pineBarkNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: realTex.pineBarkRough,
+      roughness: 1.0,
       metalness: 0.01
     }));
-    const crownGeo = createPineCrownGeometry(this.res);
     this.pineLeavesMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      color: 0x2f6038,
+      color: 0xe6f0e2,
+      map: realTex.pineBough,
+      alphaTest: 0.40,
+      side: THREE.DoubleSide,
       vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.02
+      roughness: 0.84,
+      metalness: 0.0
     }));
+    this.pineWindUniform = applyShowroomWindSway(this.pineLeavesMat, 0.14, 0.14, 'pine');
     applyFoliageSSS(this.pineLeavesMat, this.quality.foliageSSS, 0xa7d96c);
     applyVolumetricHaze(this.pineLeavesMat, this.quality.volumetricFog, FOG_COLOR, SUN_DIR);
 
@@ -971,16 +1073,16 @@ export class CarShowroom {
     const crowns = new THREE.InstancedMesh(crownGeo, this.pineLeavesMat, treeCoords.length);
     const dummy = new THREE.Object3D();
     treeCoords.forEach(([tx, tz, sc], i) => {
-      const ty = tz < -19 ? -3.8 : -0.1;
-      dummy.position.set(tx, ty + 1.5 * sc, tz);
+      const ty = tz < -19 ? -3.8 : -0.15;
+      dummy.position.set(tx, ty, tz);
       dummy.scale.setScalar(sc);
-      dummy.rotation.set(0, i * 1.1, 0);
+      dummy.rotation.set(
+        (seededHash2D(i, 1, 901) - 0.5) * 0.04,
+        i * 1.1,
+        (seededHash2D(i, 2, 907) - 0.5) * 0.04
+      );
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(tx, ty, tz);
-      dummy.rotation.set((seededHash2D(i, 1, 901) - 0.5) * 0.04, i * 1.1, (seededHash2D(i, 2, 907) - 0.5) * 0.04);
-      dummy.updateMatrix();
       crowns.setMatrixAt(i, dummy.matrix);
     });
     trunks.instanceMatrix.needsUpdate = true;
@@ -988,6 +1090,41 @@ export class CarShowroom {
     crowns.castShadow = this.quality.shadowEnabled;
     crowns.receiveShadow = true;
     this.scene.add(trunks, crowns);
+
+    // 7) Instanced Coastal Dry Grass & Sage Scrub Tufts bordering the paddock plateau (1 DC!)
+    const grassGeo = createCrossedGrassGeometry(this.res);
+    this.grassMat = trackMat(this.res, new THREE.MeshStandardMaterial({
+      color: 0xf4eee0,
+      map: realTex.grassTuft,
+      alphaTest: 0.40,
+      side: THREE.DoubleSide,
+      roughness: 0.88,
+      metalness: 0.0
+    }));
+    this.grassWindUniform = applyShowroomWindSway(this.grassMat, 0.08, 0.95, 'grass');
+    applyFoliageSSS(this.grassMat, this.quality.foliageSSS, 0xa7d96c);
+    applyVolumetricHaze(this.grassMat, this.quality.volumetricFog, FOG_COLOR, SUN_DIR);
+
+    const grassSpots = 46;
+    const grassInst = new THREE.InstancedMesh(grassGeo, this.grassMat, grassSpots);
+    let gPlaced = 0;
+    for (let i = 0; i < grassSpots * 2 && gPlaced < grassSpots; i++) {
+      const ang = seededHash2D(i, 1, 3109) * Math.PI * 2;
+      const rad = 22.5 + seededHash2D(i, 2, 3119) * 14.5;
+      const gx = Math.cos(ang) * rad;
+      const gz = Math.sin(ang) * rad + 2.0;
+      if (gz < -16.4 || (Math.abs(gx) < 25.5 && gz > -16.8 && gz < 21.5)) continue;
+      const sc = 0.72 + seededHash2D(i, 3, 3137) * 0.78;
+      dummy.position.set(gx, -0.14, gz);
+      dummy.rotation.set(0, ang * 2.3, 0);
+      dummy.scale.set(sc * 1.15, sc * 0.9, sc * 1.15);
+      dummy.updateMatrix();
+      grassInst.setMatrixAt(gPlaced++, dummy.matrix);
+    }
+    grassInst.count = gPlaced;
+    grassInst.receiveShadow = true;
+    grassInst.instanceMatrix.needsUpdate = true;
+    this.scene.add(grassInst);
 
     // Subtle selective bloom post pipeline (bypassed cleanly on Performance preset)
     this.post = createPostPipeline(this.renderer, this.scene, this.camera, this.quality);
@@ -1145,6 +1282,8 @@ export class CarShowroom {
     this.rebuildAtmosphereAndEnv();
     applyFoliageSSS(this.pineLeavesMat, this.quality.foliageSSS, spec.sssHex);
     applyVolumetricHaze(this.pineLeavesMat, this.quality.volumetricFog, spec.fogColor, sunDir);
+    applyFoliageSSS(this.grassMat, this.quality.foliageSSS, spec.sssHex);
+    applyVolumetricHaze(this.grassMat, this.quality.volumetricFog, spec.fogColor, sunDir);
     applyVolumetricHaze(this.ridgeMat, this.quality.volumetricFog, spec.fogColor, sunDir);
 
     const setLightFn = (this.oceanHandle as unknown as Record<string, unknown>).setLighting;
@@ -1169,6 +1308,8 @@ export class CarShowroom {
     this.rebuildAtmosphereAndEnv();
     applyFoliageSSS(this.pineLeavesMat, q.foliageSSS, spec.sssHex);
     applyVolumetricHaze(this.pineLeavesMat, q.volumetricFog, spec.fogColor, sunDir);
+    applyFoliageSSS(this.grassMat, q.foliageSSS, spec.sssHex);
+    applyVolumetricHaze(this.grassMat, q.volumetricFog, spec.fogColor, sunDir);
     applyVolumetricHaze(this.ridgeMat, q.volumetricFog, spec.fogColor, sunDir);
   }
 
@@ -1299,6 +1440,8 @@ export class CarShowroom {
     this.camera.lookAt(this.lookAt);
 
     this.oceanHandle.update(this.elapsed);
+    this.pineWindUniform.value = this.elapsed;
+    this.grassWindUniform.value = this.elapsed;
     this.atmosphere?.update(this.camera.position, this.elapsed);
 
     this.post.render();

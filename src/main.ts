@@ -16,10 +16,12 @@ import {
   COLOR_NAMES_AR,
   computeCarStats,
   createAICarForPI,
+  createPresetCarForChassis,
   createStarterCar,
   DIFFUSER_OPTIONS,
   EXHAUST_OPTIONS,
   FINISH_OPTIONS,
+  getChassisDef,
   getTierColor,
   getTrackDef,
   HEADLIGHT_TINT_OPTIONS,
@@ -33,6 +35,7 @@ import {
   UPGRADE_DEFS,
   WINDOW_TINT_OPTIONS,
   type CarBuild,
+  type ChassisId,
   type TrackId,
   type UpgradeLevels
 } from './game/catalog';
@@ -186,13 +189,36 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
     state.drawerTab = tab;
     renderUI();
   },
-  setChassis: (chassis: CarBuild['chassis']) => {
-    state.activeCar.chassis = chassis;
-    state.draftCar.chassis = chassis;
-    showroom?.setCar(state.activeCar);
-    renderUI();
+  setChassis: (chassis: ChassisId) => {
+    switchShowcaseFleetCar(chassis, true);
   }
 };
+
+function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
+  const def = getChassisDef(chassisId);
+  const owned = ownsPart(`chassis:${def.id}`, def.price);
+  if (!owned) {
+    void purchasePart(`chassis:${def.id}`, def.price, () => {
+      const next = createPresetCarForChassis(def.id, state.activeCar);
+      state.activeCar = next;
+      state.draftCar = structuredClone(next);
+      const idx = state.cars.findIndex((c) => c.id === next.id);
+      if (idx >= 0) state.cars[idx] = structuredClone(next);
+      showroom?.setCar(state.activeCar);
+    });
+    return;
+  }
+  const next = createPresetCarForChassis(def.id, state.activeCar);
+  state.activeCar = next;
+  state.draftCar = structuredClone(next);
+  const idx = state.cars.findIndex((c) => c.id === next.id);
+  if (idx >= 0) state.cars[idx] = structuredClone(next);
+  showroom?.setCar(state.activeCar);
+  if (!silent) {
+    showToast(`${def.brand} · ${def.nameAr} (${def.drivetrain} · ${def.categoryAr})`);
+  }
+  renderUI();
+}
 
 function applyQualityPreset(preset: QualityPreset): void {
   state.qualityPreset = preset;
@@ -830,6 +856,12 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (elCamBtn) {
     elCamBtn.textContent = `كاميرا: ${CAMERA_MODE_LABELS[hud.cameraMode]} (C)`;
   }
+  const elDriftBtn = document.getElementById('btn-drift-mode');
+  if (elDriftBtn) {
+    const isDrift = hud.handlingMode === 'pro_drift';
+    elDriftBtn.textContent = isDrift ? '🔥 دريفت 360° (M)' : '🏎️ ثبات سباق (M)';
+    elDriftBtn.classList.toggle('grip', !isDrift);
+  }
   const elFps = document.getElementById('hud-fps');
   if (elFps) {
     elFps.textContent = `${hud.perf.fps} FPS · ${hud.perf.drawCalls} DC`;
@@ -939,14 +971,14 @@ function renderDrawerContent(): string {
       </div>
 
       <div>
-        <div class="section-label">الشاسيه والهيكل الأساسي</div>
+        <div class="section-label">الشاسيه والماركات (${CHASSIS_LIST.length} سيارة)</div>
         <div class="chip-grid">
           ${CHASSIS_LIST.map((ch) => {
             const owned = ownsPart(`chassis:${ch.id}`, ch.price);
             return `
               <button class="chip ${car.chassis === ch.id ? 'active' : ''}" data-chassis="${ch.id}" data-price="${ch.price}">
-                <span>${ch.nameAr}</span>
-                <small>${owned ? 'مملوك' : `${ch.price.toLocaleString()} CR`}</small>
+                <span><strong class="ltr" style="color:var(--lux-champagne); font-size:10px;">${ch.brand}</strong> ${ch.nameAr}</span>
+                <small>${ch.categoryAr} · ${ch.drivetrain} · ${owned ? 'متاح' : `${ch.price.toLocaleString()} CR`}</small>
               </button>
             `;
           }).join('')}
@@ -1308,6 +1340,8 @@ function renderUI(): void {
           <span id="hud-fps" class="pill ltr" style="font-size:11px; color:#93c5fd;">60 FPS</span>
           ${renderTimeOfDaySwitcher()}
           ${renderQualitySwitcher()}
+          <button id="btn-drift-mode" class="btn btn-drift-mode btn-sm" title="تبديل بين دريفت 360° احترافي وثبات السباق (M)">🔥 دريفت 360° (M)</button>
+          <button id="btn-recover" class="btn btn-recover btn-sm" title="إعادة السيارة فوراً لمنتصف الطريق (R)">↩ للطريق (R)</button>
           <button id="btn-cam" class="btn btn-ghost btn-sm">كاميرا: خلفية (C)</button>
           <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇 صامت' : '🔊 صوت'}</button>
         </div>
@@ -1352,7 +1386,7 @@ function renderUI(): void {
 
         <div id="hud-launch-banner" class="launch-banner" style="opacity:0;">🚀 انطلاقة مثالية!</div>
 
-        <div class="hud-controls-hint">W/↑ بنزين · S/↓ فرامل ورجوع R · A/D توجيه · Space دريفت · Shift نيترو · C الكاميرا</div>
+        <div class="hud-controls-hint">W/↑ بنزين · S/↓ فرامل ورجوع · A/D توجيه · Space+W+A/D دريفت 360° · R إعادة للطريق · M نمط القيادة · Shift نيترو · C كاميرا</div>
 
         <div class="hud-progress-track">
           <div id="hud-prog" class="hud-progress-fill" style="width:0%;"></div>
@@ -1445,13 +1479,14 @@ function renderUI(): void {
   // HUB SCREEN — shift car camera left cleanly whenever the customization drawer opens!
   showroom?.setDrawerOffset(state.drawerOpen);
   const driverSnap = computeDriverSnapshot(state.profile);
+  const activeChassisDef = getChassisDef(state.activeCar.chassis);
   uiLayer.innerHTML = `
     <div class="topbar">
       <div class="brand">
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub">عالم مفتوح وسباقات احترافية • شروق / نهار / غروب • بناء وتطوير السيارات</div>
+          <div class="brand-sub">الفخامة المستقبلية • 14 ماركة فاخرة • دريفت 360°</div>
         </div>
       </div>
 
@@ -1478,8 +1513,9 @@ function renderUI(): void {
         <div class="car-card-floating">
           <div class="car-title-row">
             <div>
+              <div class="ltr" style="font-size:10px; font-weight:700; letter-spacing:1.1px; color:var(--lux-champagne);">${activeChassisDef.brand} · ${activeChassisDef.drivetrain}</div>
               <strong style="font-size:15px;">${state.activeCar.name}</strong>
-              <div style="font-size:10px; color:var(--text-dim);">${driverSnap.license.badge} ${driverSnap.license.nameAr} · اسحب للتدوير</div>
+              <div style="font-size:10px; color:var(--text-dim);">${activeChassisDef.categoryAr} · ${driverSnap.license.badge} · اسحب للتدوير</div>
             </div>
             <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
           </div>
@@ -1517,6 +1553,27 @@ function renderUI(): void {
             (p) =>
               `<button class="seg-btn ${state.showcasePreset === p.id ? 'active' : ''}" data-cam-preset="${p.id}">${p.labelAr}</button>`
           ).join('')}
+        </div>
+
+        <div class="car-fleet-wrap" aria-label="تبديل السيارات الـ 14">
+          <button id="btn-fleet-prev" class="fleet-arrow" title="السيارة السابقة">‹</button>
+          <div id="car-fleet-strip" class="car-fleet-strip">
+            ${CHASSIS_LIST.map((ch) => {
+              const owned = ownsPart(`chassis:${ch.id}`, ch.price);
+              const isAct = state.activeCar.chassis === ch.id;
+              return `
+                <button class="fleet-pill ${isAct ? 'active' : ''}" data-fleet-car="${ch.id}" title="${ch.brand} ${ch.nameEn} — ${ch.descAr}">
+                  <div class="fleet-pill-top">
+                    <span class="fleet-brand">${ch.brand}</span>
+                    <span class="fleet-dot" style="background:${ch.defaultPaint};"></span>
+                  </div>
+                  <div class="fleet-name">${ch.nameAr}</div>
+                  <div class="fleet-cat">${ch.categoryAr} · ${owned ? ch.drivetrain : `${ch.price.toLocaleString()} CR`}</div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <button id="btn-fleet-next" class="fleet-arrow" title="السيارة التالية">›</button>
         </div>
 
         <div class="track-cards">
@@ -1641,6 +1698,20 @@ function bindQualityButtons(): void {
 function bindRaceEvents(): void {
   bindQualityButtons();
   document.getElementById('btn-exit-race')?.addEventListener('click', exitRaceToHub);
+  document.getElementById('btn-drift-mode')?.addEventListener('click', () => {
+    const mode = raceEngine?.toggleHandlingMode();
+    if (mode) {
+      const btn = document.getElementById('btn-drift-mode');
+      if (btn) {
+        const isDrift = mode === 'pro_drift';
+        btn.textContent = isDrift ? '🔥 دريفت 360° (M)' : '🏎️ ثبات سباق (M)';
+        btn.classList.toggle('grip', !isDrift);
+      }
+    }
+  });
+  document.getElementById('btn-recover')?.addEventListener('click', () => {
+    raceEngine?.recoverToRoad();
+  });
   document.getElementById('btn-cam')?.addEventListener('click', () => {
     const mode = raceEngine?.toggleCamera();
     if (mode) {
@@ -1671,6 +1742,25 @@ function bindRaceEvents(): void {
 
 function bindHubEvents(): void {
   bindQualityButtons();
+  document.querySelectorAll<HTMLElement>('[data-fleet-car]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.fleetCar as ChassisId;
+      switchShowcaseFleetCar(id);
+    });
+  });
+  document.getElementById('btn-fleet-prev')?.addEventListener('click', () => {
+    const idx = CHASSIS_LIST.findIndex((c) => c.id === state.activeCar.chassis);
+    const nextIdx = (idx - 1 + CHASSIS_LIST.length) % CHASSIS_LIST.length;
+    switchShowcaseFleetCar(CHASSIS_LIST[nextIdx].id);
+  });
+  document.getElementById('btn-fleet-next')?.addEventListener('click', () => {
+    const idx = CHASSIS_LIST.findIndex((c) => c.id === state.activeCar.chassis);
+    const nextIdx = (idx + 1) % CHASSIS_LIST.length;
+    switchShowcaseFleetCar(CHASSIS_LIST[nextIdx].id);
+  });
+  const activeFleetEl = document.querySelector<HTMLElement>('#car-fleet-strip .fleet-pill.active');
+  activeFleetEl?.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' });
+
   document.getElementById('btn-signin')?.addEventListener('click', () => void handleSignIn());
   document.getElementById('btn-lb-signin')?.addEventListener('click', () => void handleSignIn());
   document.getElementById('btn-signout')?.addEventListener('click', async () => {
@@ -1857,10 +1947,10 @@ function bindHubEvents(): void {
 
   document.querySelectorAll<HTMLElement>('[data-chassis]').forEach((el) => {
     el.addEventListener('click', () => {
-      const id = el.dataset.chassis as CarBuild['chassis'];
+      const id = el.dataset.chassis as ChassisId;
       const price = Number(el.dataset.price || 0);
       void purchasePart(`chassis:${id}`, price, () => {
-        state.draftCar.chassis = id;
+        state.draftCar = createPresetCarForChassis(id, state.draftCar);
       });
     });
   });

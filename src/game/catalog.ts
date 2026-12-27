@@ -1,5 +1,19 @@
 export type TierId = 'D' | 'C' | 'B' | 'A' | 'S' | 'X';
-export type ChassisId = 'valkyrie' | 'gt_apex' | 'spyder_rs' | 'track_proto';
+export type ChassisId =
+  | 'valkyrie'
+  | 'gt_apex'
+  | 'spyder_rs'
+  | 'track_proto'
+  | 'solaris_v12'
+  | 'aether_gt'
+  | 'kuro_drift'
+  | 'titan_e_suv'
+  | 'monarch_lux'
+  | 'nordic_jesko'
+  | 'stuttgart_99x'
+  | 'maranello_sf'
+  | 'cyber_phantom'
+  | 'detroit_viper';
 export type TireId = 'street_eco' | 'sport_grip' | 'drift_pro' | 'semi_slick' | 'racing_slick' | 'hyper_track';
 export type FinishId = 'metallic' | 'matte' | 'carbon' | 'pearl';
 export type LiveryId = 'none' | 'racing_stripe' | 'apex_pro' | 'horizon_split';
@@ -78,6 +92,16 @@ export interface CarStats {
 
 export interface ChassisDef {
   id: ChassisId;
+  brand: string;
+  categoryAr: string;
+  drivetrain: 'RWD' | 'AWD' | 'FWD';
+  engineFamily: 'v12' | 'v10' | 'v8' | 'w16' | 'inline6' | 'ev_hyper';
+  defaultPaint: string;
+  defaultAccent: string;
+  defaultFinish: FinishId;
+  defaultRimStyle: RimStyleId;
+  defaultRimColor: string;
+  defaultSpoiler: SpoilerId;
   nameAr: string;
   nameEn: string;
   price: number;
@@ -132,6 +156,16 @@ export interface TrackDef {
 export const CHASSIS_LIST: ChassisDef[] = [
   {
     id: 'valkyrie',
+    brand: 'APEX',
+    categoryAr: 'هايبركار',
+    drivetrain: 'RWD',
+    engineFamily: 'v12',
+    defaultPaint: '#1f2329',
+    defaultAccent: '#f97316',
+    defaultFinish: 'carbon',
+    defaultRimStyle: 'five_spoke',
+    defaultRimColor: '#d4d4d8',
+    defaultSpoiler: 'swan_neck',
     nameAr: 'فالكيري AMR برو',
     nameEn: 'Valkyrie AMR Pro',
     price: 0,
@@ -145,6 +179,16 @@ export const CHASSIS_LIST: ChassisDef[] = [
   },
   {
     id: 'gt_apex',
+    brand: 'APEX',
+    categoryAr: 'حلبات GT',
+    drivetrain: 'AWD',
+    engineFamily: 'v8',
+    defaultPaint: '#0f766e',
+    defaultAccent: '#facc15',
+    defaultFinish: 'metallic',
+    defaultRimStyle: 'mesh',
+    defaultRimColor: '#e4e4e7',
+    defaultSpoiler: 'gt_wing',
     nameAr: 'أبيكس GT-R',
     nameEn: 'Apex GT-R',
     price: 18000,
@@ -158,6 +202,16 @@ export const CHASSIS_LIST: ChassisDef[] = [
   },
   {
     id: 'spyder_rs',
+    brand: 'APEX',
+    categoryAr: 'رودستر مفتوح',
+    drivetrain: 'RWD',
+    engineFamily: 'v10',
+    defaultPaint: '#c82333',
+    defaultAccent: '#f8fafc',
+    defaultFinish: 'pearl',
+    defaultRimStyle: 'five_spoke',
+    defaultRimColor: '#e2e8f0',
+    defaultSpoiler: 'lip',
     nameAr: 'هورايزون سبايدر RS',
     nameEn: 'Horizon Spyder RS',
     price: 36000,
@@ -171,6 +225,16 @@ export const CHASSIS_LIST: ChassisDef[] = [
   },
   {
     id: 'track_proto',
+    brand: 'APEX',
+    categoryAr: 'بروتوتايب LMP',
+    drivetrain: 'AWD',
+    engineFamily: 'v12',
+    defaultPaint: '#f8fafc',
+    defaultAccent: '#22d3ee',
+    defaultFinish: 'pearl',
+    defaultRimStyle: 'aero_disc',
+    defaultRimColor: '#1f2329',
+    defaultSpoiler: 'swan_neck',
     nameAr: 'بروتوتايب لومان X',
     nameEn: 'Track Proto X',
     price: 68000,
@@ -181,6 +245,236 @@ export const CHASSIS_LIST: ChassisDef[] = [
     baseAero: 94,
     basePi: 810,
     descAr: 'نموذج سباقات تحمّل خارق بأقصى قوة سفلية وثبات داخل الـ Loop 360°.'
+  },
+  {
+    id: 'solaris_v12',
+    brand: 'SOLARIS',
+    categoryAr: 'سوبركار V12',
+    drivetrain: 'AWD',
+    engineFamily: 'v12',
+    defaultPaint: '#d96b1f',
+    defaultAccent: '#f59e0b',
+    defaultFinish: 'pearl',
+    defaultRimStyle: 'five_spoke',
+    defaultRimColor: '#c9a962',
+    defaultSpoiler: 'gt_wing',
+    nameAr: 'سولاريس سنتيناريو V12',
+    nameEn: 'SOLARIS Centenario',
+    price: 0,
+    baseSpeed: 348,
+    baseAccel: 84,
+    baseGrip: 80,
+    baseBrake: 78,
+    baseAero: 84,
+    basePi: 785,
+    descAr: 'وتد إيطالي حاد الزوايا بمحرك V12 وأضواء Y ليزرية ومشتت عادم سداسي.'
+  },
+  {
+    id: 'aether_gt',
+    brand: 'AETHER',
+    categoryAr: 'فخامة W16',
+    drivetrain: 'AWD',
+    engineFamily: 'w16',
+    defaultPaint: '#0f1f3a',
+    defaultAccent: '#d4b483',
+    defaultFinish: 'metallic',
+    defaultRimStyle: 'mesh',
+    defaultRimColor: '#d4b483',
+    defaultSpoiler: 'lip',
+    nameAr: 'إيثر فييرا W16',
+    nameEn: 'AETHER Veyra W16',
+    price: 0,
+    baseSpeed: 368,
+    baseAccel: 88,
+    baseGrip: 82,
+    baseBrake: 80,
+    baseAero: 82,
+    basePi: 825,
+    descAr: 'تحفة فخامة فرنسية بقوس C شامبانيا وشبك حدوة حصان وشريط خلفي ليزري كامل.'
+  },
+  {
+    id: 'kuro_drift',
+    brand: 'KURO',
+    categoryAr: 'دريفت JDM',
+    drivetrain: 'RWD',
+    engineFamily: 'inline6',
+    defaultPaint: '#edf1f5',
+    defaultAccent: '#e11d48',
+    defaultFinish: 'pearl',
+    defaultRimStyle: 'mesh',
+    defaultRimColor: '#b89758',
+    defaultSpoiler: 'none',
+    nameAr: 'كورو RX-Zero',
+    nameEn: 'KURO RX-Zero',
+    price: 0,
+    baseSpeed: 296,
+    baseAccel: 72,
+    baseGrip: 64,
+    baseBrake: 68,
+    baseAero: 64,
+    basePi: 620,
+    descAr: 'كوبيه ياباني عريض الهيكل بدفع خلفي ومصابيح كاتانا حادة مصمم للدريفت المثالي.'
+  },
+  {
+    id: 'titan_e_suv',
+    brand: 'TITAN',
+    categoryAr: 'SUV فاخر',
+    drivetrain: 'AWD',
+    engineFamily: 'v8',
+    defaultPaint: '#2b332e',
+    defaultAccent: '#d4a657',
+    defaultFinish: 'matte',
+    defaultRimStyle: 'turbofan',
+    defaultRimColor: '#272a30',
+    defaultSpoiler: 'lip',
+    nameAr: 'تايتن أوروس-X',
+    nameEn: 'TITAN Urus-X',
+    price: 0,
+    baseSpeed: 308,
+    baseAccel: 82,
+    baseGrip: 74,
+    baseBrake: 72,
+    baseAero: 58,
+    basePi: 670,
+    descAr: 'سوبر SUV فائق الفخامة بارتفاع مهيب وعجلات ضخمة وعزم انطلاق رباعي جبار.'
+  },
+  {
+    id: 'monarch_lux',
+    brand: 'MONARCH',
+    categoryAr: 'كوبيه فخم',
+    drivetrain: 'RWD',
+    engineFamily: 'v12',
+    defaultPaint: '#1a2230',
+    defaultAccent: '#dfbf82',
+    defaultFinish: 'metallic',
+    defaultRimStyle: 'aero_disc',
+    defaultRimColor: '#d8c292',
+    defaultSpoiler: 'none',
+    nameAr: 'مونارك سبيكتر GT',
+    nameEn: 'MONARCH Spectre GT',
+    price: 0,
+    baseSpeed: 294,
+    baseAccel: 70,
+    baseGrip: 72,
+    baseBrake: 74,
+    baseAero: 62,
+    basePi: 610,
+    descAr: 'كوبيه بريطاني ملكي بغطاء محرك طويل وشبك بانثيون مضيء ومجوهرات خلفية عمودية.'
+  },
+  {
+    id: 'nordic_jesko',
+    brand: 'NORDIC',
+    categoryAr: 'ميجاكار',
+    drivetrain: 'RWD',
+    engineFamily: 'v8',
+    defaultPaint: '#e8edf2',
+    defaultAccent: '#06b6d4',
+    defaultFinish: 'pearl',
+    defaultRimStyle: 'turbofan',
+    defaultRimColor: '#1e232a',
+    defaultSpoiler: 'swan_neck',
+    nameAr: 'نورديك أجيرا-X',
+    nameEn: 'NORDIC Agera-X',
+    price: 0,
+    baseSpeed: 376,
+    baseAccel: 90,
+    baseGrip: 86,
+    baseBrake: 86,
+    baseAero: 94,
+    basePi: 845,
+    descAr: 'ميجاكار سويدية بقبة زجاجية مستوحاة من المقاتلات وزعانف خلفية مزدوجة للسرعة القصوى.'
+  },
+  {
+    id: 'stuttgart_99x',
+    brand: 'STUTTGART',
+    categoryAr: 'حلبات GT',
+    drivetrain: 'RWD',
+    engineFamily: 'inline6',
+    defaultPaint: '#707a85',
+    defaultAccent: '#e11d48',
+    defaultFinish: 'metallic',
+    defaultRimStyle: 'mesh',
+    defaultRimColor: '#c8a866',
+    defaultSpoiler: 'swan_neck',
+    nameAr: 'شتوتغارت 99X RS',
+    nameEn: 'STUTTGART 99X RS',
+    price: 0,
+    baseSpeed: 326,
+    baseAccel: 80,
+    baseGrip: 88,
+    baseBrake: 86,
+    baseAero: 88,
+    basePi: 765,
+    descAr: 'أيقونة الحلبات الألمانية بظهر منحدر ومصابيح بيضاوية رباعية وثبات مذهل في المنعطفات.'
+  },
+  {
+    id: 'maranello_sf',
+    brand: 'MARANELLO',
+    categoryAr: 'برلينيتا',
+    drivetrain: 'AWD',
+    engineFamily: 'v8',
+    defaultPaint: '#9b111e',
+    defaultAccent: '#f3d28f',
+    defaultFinish: 'metallic',
+    defaultRimStyle: 'five_spoke',
+    defaultRimColor: '#d6c5a1',
+    defaultSpoiler: 'lip',
+    nameAr: 'مارانيلو F90 سترادالي',
+    nameEn: 'MARANELLO F90 Stradale',
+    price: 0,
+    baseSpeed: 344,
+    baseAccel: 86,
+    baseGrip: 84,
+    baseBrake: 82,
+    baseAero: 80,
+    basePi: 790,
+    descAr: 'برلينيتا إيطالية بانحناءات وسطية ودعامات طائرة ومصابيح مربعة رباعية فاخرة.'
+  },
+  {
+    id: 'cyber_phantom',
+    brand: 'PHANTOM',
+    categoryAr: 'كونسبت مستقبلي',
+    drivetrain: 'AWD',
+    engineFamily: 'ev_hyper',
+    defaultPaint: '#12161f',
+    defaultAccent: '#67e8f9',
+    defaultFinish: 'carbon',
+    defaultRimStyle: 'aero_disc',
+    defaultRimColor: '#222834',
+    defaultSpoiler: 'none',
+    nameAr: 'فانتوم فيجن-01',
+    nameEn: 'PHANTOM Vision-01',
+    price: 0,
+    baseSpeed: 372,
+    baseAccel: 94,
+    baseGrip: 84,
+    baseBrake: 85,
+    baseAero: 92,
+    basePi: 835,
+    descAr: 'كونسبت كهربائي مستقبلي بهيكل أوبسيديان أملس وشريط بلازما ضوئي متكامل أماماً وخلفاً.'
+  },
+  {
+    id: 'detroit_viper',
+    brand: 'IRONCLAD',
+    categoryAr: 'عضلات V8',
+    drivetrain: 'RWD',
+    engineFamily: 'v8',
+    defaultPaint: '#2c303a',
+    defaultAccent: '#f97316',
+    defaultFinish: 'matte',
+    defaultRimStyle: 'five_spoke',
+    defaultRimColor: '#1f2329',
+    defaultSpoiler: 'lip',
+    nameAr: 'آيرون كلاد هيلكات GT',
+    nameEn: 'IRONCLAD Hellcat-GT',
+    price: 0,
+    baseSpeed: 312,
+    baseAccel: 78,
+    baseGrip: 62,
+    baseBrake: 68,
+    baseAero: 56,
+    basePi: 645,
+    descAr: 'عضلات أمريكية عريضة الهيكل بقبة غطاء ضخمة ومصابيح حلقية رباعية وزئير دريفت جريء.'
   }
 ];
 
@@ -378,7 +672,18 @@ export const COLOR_NAMES_AR: Record<string, string> = {
   '#a855f7': 'بنفسجي معدني',
   '#0ea5e9': 'أزرق سماوي',
   '#22c55e': 'أخضر حلبات',
-  '#e2e8f0': 'فضي ألومنيوم'
+  '#e2e8f0': 'فضي ألومنيوم',
+  '#d96b1f': 'كهرمان سولار لؤلؤي',
+  '#0f1f3a': 'كحلي سافاير ليلي',
+  '#d4b483': 'شامبانيا مصقول',
+  '#edf1f5': 'لؤلؤي فوجي أبيض',
+  '#2b332e': 'أخضر أوبسيديان مطفي',
+  '#1a2230': 'أزرق ملكي أوبسيديان',
+  '#e8edf2': 'كريستال قطبي لؤلؤي',
+  '#707a85': 'رمادي شتوتغارت معدني',
+  '#9b111e': 'روّسو مخملي معدني',
+  '#12161f': 'أوبسيديان سائل',
+  '#2c303a': 'فولاذ جرافيت مطفي'
 };
 
 export const TRACKS: TrackDef[] = [
@@ -540,34 +845,115 @@ export function createStarterCar(ownerId?: string): CarBuild {
   return { ...base, pi: stats.pi, tier: stats.tier };
 }
 
+export function createPresetCarForChassis(chassisId: ChassisId, existing?: CarBuild): CarBuild {
+  const ch = getChassisDef(chassisId);
+  const isSuvOrLux = chassisId === 'titan_e_suv' || chassisId === 'monarch_lux';
+  const isWide = chassisId === 'kuro_drift' || chassisId === 'detroit_viper' || chassisId === 'valkyrie' || chassisId === 'solaris_v12';
+  const defaultExhaust: ExhaustStyleId =
+    chassisId === 'valkyrie' || chassisId === 'solaris_v12' || chassisId === 'maranello_sf' || chassisId === 'nordic_jesko'
+      ? 'center_titanium'
+      : chassisId === 'gt_apex' || chassisId === 'titan_e_suv' || chassisId === 'aether_gt' || chassisId === 'detroit_viper'
+      ? 'quad'
+      : 'dual';
+  const defaultHeadlightTint: HeadlightTintId =
+    chassisId === 'cyber_phantom' || chassisId === 'nordic_jesko' ? 'ice_blue' : chassisId === 'monarch_lux' ? 'warm_gt' : 'xenon';
+  const defaultLivery: LiveryId =
+    chassisId === 'valkyrie' || chassisId === 'track_proto' ? 'apex_pro' : 'none';
+  const defaultSplitter: SplitterId =
+    chassisId === 'valkyrie' || chassisId === 'track_proto' || chassisId === 'nordic_jesko' || chassisId === 'solaris_v12'
+      ? 'race'
+      : isSuvOrLux
+      ? 'stock'
+      : 'street';
+  const defaultDiffuser: DiffuserId =
+    chassisId === 'valkyrie' || chassisId === 'track_proto' || chassisId === 'nordic_jesko' || chassisId === 'cyber_phantom'
+      ? 'extreme'
+      : isSuvOrLux
+      ? 'stock'
+      : 'aero';
+
+  const base: Omit<CarBuild, 'pi' | 'tier'> = {
+    id: existing?.id ?? `preset-${ch.id}`,
+    ownerId: existing?.ownerId,
+    name: ch.nameEn,
+    chassis: ch.id,
+    bodyConfig: {
+      paintColor: ch.defaultPaint,
+      accentColor: ch.defaultAccent,
+      finish: ch.defaultFinish,
+      livery: defaultLivery,
+      spoiler: ch.defaultSpoiler,
+      frontSplitter: defaultSplitter,
+      diffuser: defaultDiffuser,
+      rimStyle: ch.defaultRimStyle,
+      rimColor: ch.defaultRimColor,
+      rideHeight: isSuvOrLux ? 1 : 0,
+      bodyWidth: isWide ? 2 : 1,
+      wheelbase: 1,
+      bumperStyle: chassisId === 'monarch_lux' || chassisId === 'titan_e_suv' ? 'stock' : chassisId === 'track_proto' || chassisId === 'nordic_jesko' ? 'gt_aero' : 'sport',
+      exhaustStyle: defaultExhaust,
+      windowTint: existing?.bodyConfig?.windowTint ?? 'smoked',
+      headlightTint: defaultHeadlightTint,
+      caliperColor: ch.defaultAccent
+    },
+    tireId: existing?.tireId ?? 'street_eco',
+    upgrades: existing?.upgrades
+      ? { ...existing.upgrades }
+      : {
+          engine: 0,
+          turbo: 0,
+          transmission: 0,
+          suspension: 0,
+          brakes: 0,
+          nitro: 0,
+          weight: 0
+        }
+  };
+  const stats = computeCarStats(base);
+  return { ...base, pi: stats.pi, tier: stats.tier };
+}
+
 export function createAICarForPI(targetPI: number, seed: number): CarBuild {
-  const palette = ['#c82333', '#0284c7', '#eab308', '#f8fafc', '#16a34a', '#4f46e5', '#be123c', '#f97316'];
-  const accents = ['#f8fafc', '#facc15', '#22d3ee', '#ef4444', '#111827'];
-  const chassisPool: ChassisId[] = targetPI > 760
-    ? ['track_proto', 'valkyrie', 'spyder_rs']
-    : targetPI > 650
-    ? ['valkyrie', 'spyder_rs', 'gt_apex']
-    : ['gt_apex', 'valkyrie'];
+  const accents = ['#f8fafc', '#facc15', '#22d3ee', '#d4b483', '#ef4444', '#f97316'];
+  const chassisPool: ChassisId[] = targetPI > 790
+    ? ['nordic_jesko', 'cyber_phantom', 'aether_gt', 'track_proto', 'valkyrie']
+    : targetPI > 720
+    ? ['solaris_v12', 'maranello_sf', 'stuttgart_99x', 'spyder_rs', 'valkyrie']
+    : ['gt_apex', 'kuro_drift', 'titan_e_suv', 'monarch_lux', 'detroit_viper', 'valkyrie'];
   const chassis = chassisPool[Math.abs(seed) % chassisPool.length];
-  const lvl = Math.min(5, Math.max(0, Math.round((targetPI - getChassisDef(chassis).basePi) / 65)));
+  const ch = getChassisDef(chassis);
+  const lvl = Math.min(5, Math.max(0, Math.round((targetPI - ch.basePi) / 65)));
   const tireIdx = Math.min(TIRES_LIST.length - 1, Math.max(0, Math.round((targetPI - 560) / 80)));
+
+  const palette = [
+    ch.defaultPaint,
+    '#c82333',
+    '#0f1f3a',
+    '#e8edf2',
+    '#2b332e',
+    '#9b111e',
+    '#707a85',
+    '#d96b1f'
+  ];
+  const useFactory = Math.abs(seed) % 2 === 0;
+  const preset = createPresetCarForChassis(chassis);
 
   const build: Omit<CarBuild, 'pi' | 'tier'> = {
     id: `ai-${seed}`,
-    name: `AI Racer ${seed + 1}`,
+    name: `AI ${ch.brand}`,
     chassis,
     bodyConfig: {
-      paintColor: palette[Math.abs(seed * 3) % palette.length],
-      accentColor: accents[Math.abs(seed * 5) % accents.length],
-      finish: seed % 2 === 0 ? 'metallic' : 'pearl',
-      livery: seed % 3 === 0 ? 'racing_stripe' : seed % 3 === 1 ? 'horizon_split' : 'apex_pro',
-      spoiler: targetPI > 660 ? 'gt_wing' : 'lip',
-      frontSplitter: targetPI > 680 ? 'race' : 'street',
-      diffuser: targetPI > 720 ? 'extreme' : 'aero',
-      rimStyle: RIM_OPTIONS[Math.abs(seed) % RIM_OPTIONS.length].id,
-      rimColor: '#e4e4e7',
-      rideHeight: 0,
-      bodyWidth: 1,
+      ...preset.bodyConfig,
+      paintColor: useFactory ? ch.defaultPaint : palette[Math.abs(seed * 3) % palette.length],
+      accentColor: useFactory ? ch.defaultAccent : accents[Math.abs(seed * 5) % accents.length],
+      finish: useFactory ? ch.defaultFinish : seed % 3 === 0 ? 'metallic' : 'pearl',
+      livery: seed % 4 === 0 ? 'racing_stripe' : seed % 4 === 1 ? 'horizon_split' : 'none',
+      spoiler: chassis === 'monarch_lux' || chassis === 'cyber_phantom' ? 'none' : targetPI > 740 ? ch.defaultSpoiler : targetPI > 660 ? 'gt_wing' : 'lip',
+      frontSplitter: targetPI > 720 ? 'race' : preset.bodyConfig.frontSplitter,
+      diffuser: targetPI > 740 ? 'extreme' : preset.bodyConfig.diffuser,
+      rimStyle: useFactory ? ch.defaultRimStyle : RIM_OPTIONS[Math.abs(seed) % RIM_OPTIONS.length].id,
+      rideHeight: chassis === 'titan_e_suv' || chassis === 'monarch_lux' ? 1 : 0,
+      bodyWidth: preset.bodyConfig.bodyWidth,
       wheelbase: 1
     },
     tireId: TIRES_LIST[tireIdx].id,
@@ -581,6 +967,5 @@ export function createAICarForPI(targetPI: number, seed: number): CarBuild {
       weight: lvl
     }
   };
-  const stats = computeCarStats(build);
   return { ...build, pi: targetPI, tier: getTierFromPI(targetPI) };
 }

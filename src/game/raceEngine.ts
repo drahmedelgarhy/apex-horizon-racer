@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { GameAudio } from './audio';
+import { GameAudio, type EngineFamily } from './audio';
 import { buildCarMesh, type BuiltCarRig } from './carMesh';
 import {
   computeCarStats,
   createAICarForPI,
+  getChassisDef,
   getTrackDef,
   type CarBuild,
   type TrackId
@@ -27,7 +28,7 @@ import {
 } from './quality';
 import { TireMarksSystem, type SurfaceType } from './tireMarks';
 import { buildTrack, type BuiltTrack } from './trackBuilder';
-import { VehiclePhysics, type VehicleStepOutput } from './vehiclePhysics';
+import { VehiclePhysics, type HandlingMode, type VehicleStepOutput } from './vehiclePhysics';
 import { DrivingVFX } from './vfx';
 
 export type CameraMode = 'chase' | 'close' | 'hood' | 'cockpit';
@@ -140,6 +141,7 @@ export interface RaceHUDState {
   isLooping: boolean;
   surface: SurfaceType;
   cameraMode: CameraMode;
+  handlingMode: HandlingMode;
   activeTireMarks: number;
   activeParticles: number;
   worldEventBanner: string;
@@ -256,6 +258,8 @@ export class RaceEngine {
   private audio: GameAudio;
   private config: RaceStartConfig;
   private mode: DriveMode;
+  private handlingMode: HandlingMode = 'pro_drift';
+  private engineFamily: EngineFamily = 'v12';
   private timeOfDay: TimeOfDay;
   private lighting: TimeOfDayLighting;
   private visualStage = 6;
@@ -346,6 +350,8 @@ export class RaceEngine {
   private camSmoothLook = new THREE.Vector3();
   private camDesiredPos = new THREE.Vector3();
   private camDesiredLook = new THREE.Vector3();
+  private camHeadingDir = new THREE.Vector3(0, 0, -1);
+  private camHeadingInit = false;
   private camInitialized = false;
 
   constructor(container: HTMLElement, labelsLayer: HTMLElement, audio: GameAudio, config: RaceStartConfig) {
@@ -354,6 +360,8 @@ export class RaceEngine {
     this.audio = audio;
     this.config = config;
     this.mode = config.mode || 'race';
+    this.handlingMode = 'pro_drift';
+    this.engineFamily = getChassisDef(config.playerCar.chassis).engineFamily || 'v12';
     this.timeOfDay = config.timeOfDay || config.driverSettings?.timeOfDay || 'day';
     this.quality = config.quality || getQualityConfig('balanced');
     this.stats = computeCarStats(config.playerCar);
@@ -446,7 +454,8 @@ export class RaceEngine {
 
     this.physics = new VehiclePhysics(config.playerCar, startS, startD, this.track.totalLength, {
       isClosedLoop: this.track.isClosedLoop,
-      freeHeading360: this.mode === 'freeroam'
+      freeHeading360: this.mode === 'freeroam' || this.handlingMode === 'pro_drift',
+      handlingMode: this.handlingMode
     });
     if (config.driverSettings) {
       this.setDriverSettings(config.driverSettings);
@@ -680,6 +689,13 @@ export class RaceEngine {
         this.raceProgressS = wrappedS;
         this.positionCarOnTrack(this.playerRig.root, wrappedS, d, 0, 0, 0, 0);
         this.camInitialized = false;
+        this.camHeadingInit = false;
+      },
+      setHandlingMode: (mode: HandlingMode) => {
+        this.setHandlingMode(mode);
+      },
+      recoverToRoad: () => {
+        this.recoverToRoad();
       },
       skipCountdown: () => {
         this.startAtMs = Date.now() - 10;
@@ -722,6 +738,7 @@ export class RaceEngine {
       },
       getState: () => ({
         mode: this.mode,
+        handlingMode: this.handlingMode,
         timeOfDay: this.timeOfDay,
         visualStage: this.visualStage,
         isClosedLoop: this.track.isClosedLoop,
@@ -910,12 +927,59 @@ export class RaceEngine {
     this.camBlendTimer = 0.24;
   }
 
+  public getHandlingMode(): HandlingMode {
+    return this.handlingMode;
+  }
+
+  public setHandlingMode(mode: HandlingMode): void {
+    this.handlingMode = mode;
+    this.physics.setHandlingMode(mode);
+    this.triggerWorldBanner(
+      mode === 'pro_drift'
+        ? '🔥 وضع الدريفت الاحترافي (360° Donuts): اضغط Space + بنزين + توجيه للدوران الكامل!'
+        : '🏎️ وضع السباق والثبات الفائق (GRIP): أقصى تماسك في المنعطفات السريعة',
+      3.0
+    );
+  }
+
+  public toggleHandlingMode(): HandlingMode {
+    const next: HandlingMode = this.handlingMode === 'pro_drift' ? 'grip' : 'pro_drift';
+    this.setHandlingMode(next);
+    return next;
+  }
+
+  public recoverToRoad(): void {
+    if (this.phase !== 'racing') return;
+    this.physics.recoverToRoad();
+    this.lastPhysOut = this.physics.step(
+      FIXED_DT,
+      { throttle: 0, brake: 0, steer: 0, nitro: false, handbrake: false },
+      true,
+      false,
+      (s, d) => this.track.queryTrack(s, d)
+    );
+    this.prevPose = { s: this.lastPhysOut.s, d: 0, h: 0, yaw: 0 };
+    this.currPose = { s: this.lastPhysOut.s, d: 0, h: 0, yaw: 0 };
+    this.positionCarOnTrack(this.playerRig.root, this.lastPhysOut.s, 0, 0, 0, 0, 0);
+    this.camInitialized = false;
+    this.camHeadingInit = false;
+    this.triggerWorldBanner('↩ تم إرجاع السيارة لمنتصف الطريق فوراً!', 2.0);
+  }
+
   private onKeyDown = (e: KeyboardEvent) => {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
       e.preventDefault();
     }
     if (e.code === 'KeyC') {
       this.toggleCamera();
+      return;
+    }
+    if (e.code === 'KeyR') {
+      this.recoverToRoad();
+      return;
+    }
+    if (e.code === 'KeyM') {
+      this.toggleHandlingMode();
       return;
     }
     this.keys.add(e.code);
@@ -1558,25 +1622,44 @@ export class RaceEngine {
         .addScaledVector(this.scratchCarUp, -0.10);
     } else {
       const isClose = this.cameraMode === 'close';
-      const boostPull = this.lastPhysOut?.isNitro ? 1.05 : isBoosting ? 0.8 : 0;
+      const absDrift = Math.abs(this.lastPhysOut?.driftAngleDeg ?? 0);
+      const isSpinningDonut = absDrift > 52 && this.handlingMode === 'pro_drift';
+      const boostPull = (this.lastPhysOut?.isNitro ? 1.05 : isBoosting ? 0.8 : 0) + (isSpinningDonut ? 1.45 : 0);
       distBack = (isClose ? 5.9 : 8.2) + Math.min(isClose ? 1.4 : 2.3, speedMs * 0.02) + boostPull;
-      const lift = (isClose ? 1.98 : 2.85) + (isAirborne ? 0.4 : 0);
+      const lift = (isClose ? 1.98 : 2.85) + (isAirborne ? 0.4 : 0) + (isSpinningDonut ? 0.45 : 0);
 
-      // 360°-aware follow direction: blends 58% road + 42% car heading on normal corners/drifts,
-      // and transitions smoothly to 100% car heading during Free-Roam U-turns / 180° spins!
+      // Cinematic 360° Pro-Drift & Donut Chase Camera:
+      // Normal driving blends 56% road + 44% car heading for crisp corner visibility.
+      // During rapid 360° donuts, camHeadingDir slows its angular chase rate so you watch the car
+      // whip full 360° smoke rings smoothly in front of you instead of dizzy camera spin!
       const headingDot = this.scratchCarFwd.dot(smp.tangent);
-      const turnBlend = THREE.MathUtils.clamp((0.72 - headingDot) / 0.52, 0, 1);
-      const carW = THREE.MathUtils.lerp(0.42, 1.0, turnBlend);
+      const turnBlend = THREE.MathUtils.clamp((0.68 - headingDot) / 0.55, 0, 1);
+      const carW = THREE.MathUtils.lerp(0.44, 1.0, turnBlend);
       const tanW = 1 - carW;
-      const followDir = this.scratchNegTan
+      const targetDir = this.scratchNegTan
         .copy(smp.tangent)
         .multiplyScalar(tanW)
         .addScaledVector(this.scratchCarFwd, carW);
-      if (followDir.lengthSq() < 1e-4) {
-        followDir.copy(this.scratchCarFwd);
+      if (targetDir.lengthSq() < 1e-4) {
+        targetDir.copy(this.scratchCarFwd);
       } else {
-        followDir.normalize();
+        targetDir.normalize();
       }
+
+      if (instant || !this.camHeadingInit) {
+        this.camHeadingDir.copy(targetDir);
+        this.camHeadingInit = true;
+      } else {
+        const headingRate = isSpinningDonut ? 1.35 : 7.5;
+        const ht = 1 - Math.exp(-headingRate * Math.min(0.1, dt));
+        this.camHeadingDir.lerp(targetDir, ht);
+        if (this.camHeadingDir.lengthSq() < 1e-4) {
+          this.camHeadingDir.copy(targetDir);
+        } else {
+          this.camHeadingDir.normalize();
+        }
+      }
+      const followDir = this.camHeadingDir;
 
       this.camDesiredPos
         .copy(carPos)
@@ -1584,7 +1667,7 @@ export class RaceEngine {
         .addScaledVector(smp.up, lift);
       this.camDesiredLook
         .copy(carPos)
-        .addScaledVector(followDir, 18)
+        .addScaledVector(followDir, isSpinningDonut ? 6 : 18)
         .addScaledVector(smp.up, isClose ? 1.0 : 1.12);
 
       // ANTI-OCCLUSION: Check track corridor & elevation AT THE CAMERA'S OWN ARC POSITION (wrapping cleanly on closed loops!)
@@ -1796,6 +1879,7 @@ export class RaceEngine {
           inCockpit: this.cameraMode === 'cockpit',
           redlineLimiter: this.phase === 'countdown' && this.launchOverRev,
           throttleLevel: ctrl.throttle,
+          engineFamily: this.engineFamily,
           onKerb: out.onKerb,
           kerbIntensity: out.kerbIntensity,
           brakeScrub: out.brakeScrub,
@@ -1880,6 +1964,7 @@ export class RaceEngine {
         isLooping: curFrame.isLoop,
         surface: curFrame.surface,
         cameraMode: this.cameraMode,
+        handlingMode: this.handlingMode,
         activeTireMarks: this.tireMarks.getActiveCount(),
         activeParticles: this.vfx.getActiveCount(),
         worldEventBanner: this.worldEventBanner,

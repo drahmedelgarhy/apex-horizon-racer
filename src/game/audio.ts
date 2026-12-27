@@ -14,6 +14,8 @@
  * - Canyon & tunnel convolution reflections + cockpit cabin acoustic attenuation
  */
 
+export type EngineFamily = 'v12' | 'v10' | 'v8' | 'w16' | 'inline6' | 'ev_hyper';
+
 export interface EngineAudioExtra {
   gear?: number;
   turboBoost?: number;
@@ -22,6 +24,7 @@ export interface EngineAudioExtra {
   inCockpit?: boolean;
   redlineLimiter?: boolean;
   throttleLevel?: number;
+  engineFamily?: EngineFamily;
   /** True when left or right wheels are riding red/white racing kerbs */
   onKerb?: boolean;
   /** 0..1 intensity of kerb contact scaled by wheel load & speed */
@@ -461,22 +464,60 @@ export class GameAudio {
     const gravelIntensity = Math.max(0, Math.min(1, extra?.gravelIntensity ?? (isDirt ? 0.8 : 0)));
     const cabinExtScale = inCockpit ? 0.65 : 1.0;
 
-    // ─── 1. Deep V8/V10/V12 Combustion Audio (zero whistle!) ───
-    const baseHz = 36 + r * 164 + (nitro ? 16 : 0);
+    // ─── 1. Deep Per-Brand Combustion / EV Acoustic Character (strictly zero whistle!) ───
+    const family = extra?.engineFamily || 'v12';
+    let baseOffset = 36;
+    let rpmSpan = 164;
+    let subScale = 1.0;
+    let barkScale = 1.0;
+    let barkRatio = 1.502;
+    let cutoffScale = 1.0;
+
+    if (family === 'v8') {
+      baseOffset = 28;
+      rpmSpan = 126;
+      subScale = 1.28;
+      barkScale = 0.85;
+      barkRatio = 1.335;
+      cutoffScale = 0.78;
+    } else if (family === 'w16') {
+      baseOffset = 33;
+      rpmSpan = 148;
+      subScale = 1.22;
+      barkScale = 1.12;
+      barkRatio = 1.498;
+      cutoffScale = 0.92;
+    } else if (family === 'inline6') {
+      baseOffset = 35;
+      rpmSpan = 158;
+      subScale = 0.92;
+      barkScale = 1.18;
+      barkRatio = 1.504;
+      cutoffScale = 1.06;
+    } else if (family === 'ev_hyper') {
+      baseOffset = 46;
+      rpmSpan = 112;
+      subScale = 0.86;
+      barkScale = 0.42;
+      barkRatio = 1.25;
+      cutoffScale = 0.48;
+    }
+
+    const baseHz = baseOffset + r * rpmSpan + (nitro ? 16 : 0);
     const limiterPulse = extra?.redlineLimiter ? (Math.sin(now * 140) > 0.15 ? 1.0 : 0.24) : 1.0;
 
     this.oscSub.frequency.setTargetAtTime(baseHz * 0.5, now, 0.032);
     this.oscCore.frequency.setTargetAtTime(baseHz, now, 0.032);
-    this.oscBark.frequency.setTargetAtTime(baseHz * 1.502, now, 0.032);
+    this.oscBark.frequency.setTargetAtTime(baseHz * barkRatio, now, 0.032);
     this.oscIntake.frequency.setTargetAtTime(baseHz * 2.005, now, 0.032);
 
-    this.subGain.gain.setTargetAtTime((0.52 + (1 - load) * 0.16 + (nitro ? 0.14 : 0)) * (inCockpit ? 1.16 : 1.0), now, 0.04);
+    this.subGain.gain.setTargetAtTime((0.52 + (1 - load) * 0.16 + (nitro ? 0.14 : 0)) * subScale * (inCockpit ? 1.16 : 1.0), now, 0.04);
     this.coreGain.gain.setTargetAtTime(0.56 + load * 0.26, now, 0.04);
-    this.barkGain.gain.setTargetAtTime((0.12 + load * 0.30 * (0.35 + r * 0.65)) * (inCockpit ? 0.68 : 1.0), now, 0.04);
-    this.intakeGain.gain.setTargetAtTime((0.04 + load * 0.18 * r + (nitro ? 0.10 : 0)) * (inCockpit ? 1.08 : 1.0), now, 0.04);
+    this.barkGain.gain.setTargetAtTime((0.12 + load * 0.30 * (0.35 + r * 0.65)) * barkScale * (inCockpit ? 0.68 : 1.0), now, 0.04);
+    this.intakeGain.gain.setTargetAtTime((0.04 + load * 0.18 * r + (nitro ? 0.10 : 0)) * (family === 'ev_hyper' ? 0.25 : 1.0) * (inCockpit ? 1.08 : 1.0), now, 0.04);
 
     // Warm muscular exhaust filter curve (capped below harsh fizz frequencies)
-    const rawCutoff = (340 + r * 1950) * (0.58 + load * 0.50) + (nitro ? 720 : 0);
+    const rawCutoff = ((340 + r * 1950) * (0.58 + load * 0.50) + (nitro ? 720 : 0)) * cutoffScale;
     const cutoff = inCockpit ? Math.min(2100, rawCutoff * 0.62) : Math.min(4200, rawCutoff);
     this.lowpassFilter.frequency.setTargetAtTime(cutoff, now, 0.045);
     this.formantFilter.frequency.setTargetAtTime(260 + r * 740 + load * 170, now, 0.05);

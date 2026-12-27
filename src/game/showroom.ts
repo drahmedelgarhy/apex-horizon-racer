@@ -77,20 +77,20 @@ const TOD_LIGHTING: Record<ShowroomTimeOfDay, ShowroomLightingSpec> = {
     bayLightEmissive: 1.55
   },
   day: {
-    skyTop: 0x2d74cc,
-    skyHorizon: 0xd6ebfc,
-    fogColor: 0xc8deef,
-    groundColor: 0x5c646b,
-    sunColor: 0xfff4dc,
-    sunIntensity: 2.35,
-    sunPos: new THREE.Vector3(24, 28, -18),
-    hemiSky: 0xcfe7ff,
-    hemiGround: 0x626b70,
-    hemiIntensity: 0.92,
+    skyTop: 0x1e66b8,
+    skyHorizon: 0xcbe4fa,
+    fogColor: 0xb7d4ee,
+    groundColor: 0x5c6158,
+    sunColor: 0xfff1d8,
+    sunIntensity: 3.15,
+    sunPos: new THREE.Vector3(28, 22, -20),
+    hemiSky: 0xc4e2ff,
+    hemiGround: 0x625d52,
+    hemiIntensity: 0.72,
     bayFillColor: 0x9ecbf2,
-    bayFillIntensity: 0.42,
-    sssHex: 0xa7d96c,
-    bayLightEmissive: 1.05
+    bayFillIntensity: 0.44,
+    sssHex: 0xb8e06c,
+    bayLightEmissive: 1.35
   },
   sunset: {
     skyTop: 0x2c407e,
@@ -262,14 +262,14 @@ function createBayMarkingsTexture(res: LocalResources): THREE.CanvasTexture {
   ctx.fillRect(597, 40, 62, h - 80);
 
   // Clean architectural motorsport bay rectangle
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
-  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+  ctx.lineWidth = 8;
   ctx.strokeRect(218, 128, 588, 768);
 
-  // Crisp subtle corner L-accents in Apex orange
-  ctx.strokeStyle = 'rgba(249, 115, 22, 0.92)';
+  // Crisp subtle corner L-accents in brushed champagne-gold
+  ctx.strokeStyle = 'rgba(226, 190, 120, 0.95)';
   ctx.lineWidth = 14;
-  const arm = 76;
+  const arm = 80;
   const corners: Array<[number, number, number, number]> = [
     [206, 116, 1, 1],
     [818, 116, -1, 1],
@@ -284,9 +284,9 @@ function createBayMarkingsTexture(res: LocalResources): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Subtle front stop hash line
-  ctx.fillStyle = 'rgba(249, 115, 22, 0.85)';
-  ctx.fillRect(280, 166, 464, 14);
+  // Subtle front champagne-gold stop hash line
+  ctx.fillStyle = 'rgba(232, 194, 122, 0.90)';
+  ctx.fillRect(280, 166, 464, 12);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -299,20 +299,26 @@ function createFasciaSignTexture(res: LocalResources): THREE.CanvasTexture {
   c.width = 1024;
   c.height = 192;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#0f141c';
+  ctx.fillStyle = '#0c1016';
   ctx.fillRect(0, 0, 1024, 192);
 
   // Subtle brushed horizontal grain
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  ctx.fillStyle = 'rgba(255,255,255,0.035)';
   for (let y = 0; y < 192; y += 4) {
     ctx.fillRect(0, y, 1024, 1);
   }
 
-  ctx.fillStyle = '#f97316';
-  ctx.fillRect(72, 142, 880, 6);
+  // Brushed champagne-gold architectural horizon rule
+  const goldGrad = ctx.createLinearGradient(72, 0, 952, 0);
+  goldGrad.addColorStop(0, '#a8844c');
+  goldGrad.addColorStop(0.5, '#f0d295');
+  goldGrad.addColorStop(1, '#a8844c');
+  ctx.fillStyle = goldGrad;
+  ctx.fillRect(72, 140, 880, 5);
+  ctx.fillRect(72, 32, 880, 2);
 
-  ctx.fillStyle = '#f1f5f9';
-  ctx.font = '700 72px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#f8f5ee';
+  ctx.font = '700 68px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('APEX HORIZON', 512, 88);
@@ -694,25 +700,37 @@ export class CarShowroom {
     const pitCurbTex = createPitCurbTexture(this.res);
 
     const asphaltMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      color: 0xd0d4da,
+      color: 0xd4d8de,
       map: realTex.asphaltRoadAlbedo,
       normalMap: realTex.asphaltRoadNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.88, 0.88),
       roughnessMap: realTex.asphaltRoadRough,
       roughness: 1.0,
-      metalness: 0.05
+      metalness: 0.06,
+      envMapIntensity: 0.58
     }));
 
     const dirtMat = trackMat(this.res, new THREE.MeshStandardMaterial({
+      color: 0xe8dcc8,
       map: realTex.mountainGroundAlbedo,
       normalMap: realTex.mountainGroundNormal,
-      normalScale: new THREE.Vector2(0.72, 0.72),
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: realTex.mountainGroundRough,
       roughness: 1.0,
       metalness: 0.01
     }));
 
     const concreteMat = trackMat(this.res, new THREE.MeshStandardMaterial({
+      color: 0x3b414a,
+      map: concreteTex.map,
+      normalMap: concreteTex.normalMap,
+      roughnessMap: concreteTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.08
+    }));
+
+    const lightConcreteMat = trackMat(this.res, new THREE.MeshStandardMaterial({
+      color: 0xd8d3cb,
       map: concreteTex.map,
       normalMap: concreteTex.normalMap,
       roughnessMap: concreteTex.roughnessMap,
@@ -725,7 +743,17 @@ export class CarShowroom {
       normalMap: brushedTex.normalMap,
       roughnessMap: brushedTex.roughnessMap,
       roughness: 1.0,
-      metalness: 0.86
+      metalness: 0.88
+    }));
+
+    const champagneGoldMat = trackMat(this.res, new THREE.MeshStandardMaterial({
+      color: 0xd9b87c,
+      map: brushedTex.map,
+      normalMap: brushedTex.normalMap,
+      roughnessMap: brushedTex.roughnessMap,
+      roughness: 0.85,
+      metalness: 0.92,
+      envMapIntensity: 1.35
     }));
 
     const carbonMat = trackMat(this.res, new THREE.MeshStandardMaterial({
@@ -734,25 +762,37 @@ export class CarShowroom {
       roughnessMap: carbonTex.roughnessMap,
       roughness: 1.0,
       aoMap: carbonTex.aoMap,
-      aoMapIntensity: 0.7,
-      metalness: 0.4
+      aoMapIntensity: 0.75,
+      metalness: 0.45
     }));
 
     const darkSteelMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      color: 0x1e242e,
-      metalness: 0.8,
-      roughness: 0.34
+      color: 0x161b23,
+      metalness: 0.84,
+      roughness: 0.30
     }));
 
     const garageGlassMat = trackMat(this.res, new THREE.MeshPhysicalMaterial({
-      color: 0x142233,
-      metalness: 0.14,
-      roughness: 0.05,
+      color: 0x112030,
+      metalness: 0.16,
+      roughness: 0.04,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: 0.03,
       reflectivity: 1.0,
       transparent: true,
-      opacity: 0.76
+      opacity: 0.78
+    }));
+
+    const balustradeGlassMat = trackMat(this.res, new THREE.MeshPhysicalMaterial({
+      color: 0x1c3a54,
+      metalness: 0.18,
+      roughness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      reflectivity: 1.0,
+      transparent: true,
+      opacity: 0.38,
+      side: THREE.DoubleSide
     }));
 
     // 1) PBR Asphalt Paddock Forecourt (flush up to z = -16.8 overlook wall — NO turntable circle!)
@@ -782,9 +822,9 @@ export class CarShowroom {
     bayMark.receiveShadow = true;
     this.scene.add(bayMark);
 
-    // Pit-lane sidewalk concrete apron in front of the modernist garage pavilion
+    // Pit-lane architectural basalt sidewalk concrete apron in front of the modernist garage pavilion
     const apronGeo = trackGeo(this.res, new THREE.BoxGeometry(34, 0.16, 10.5));
-    const apron = new THREE.Mesh(apronGeo, concreteMat);
+    const apron = new THREE.Mesh(apronGeo, lightConcreteMat);
     apron.position.set(-1, 0.08, 17.6);
     apron.receiveShadow = true;
     this.scene.add(apron);
@@ -830,12 +870,13 @@ export class CarShowroom {
     interior.position.set(0, 2.45, 0.8);
     pavilion.add(interior);
 
-    // Warm recessed ceiling strip lights visible faintly through garage bay glass
+    // Warm champagne-gold recessed cove & garage bay strip lights
     this.bayLightMat = trackMat(this.res, new THREE.MeshStandardMaterial({
-      color: 0xffedd5,
-      emissive: 0xfde68a,
+      color: 0xfff3d4,
+      emissive: 0xf5c878,
       emissiveIntensity: spec.bayLightEmissive,
-      roughness: 0.25
+      roughness: 0.20,
+      metalness: 0.15
     }));
     const bayLightMat = this.bayLightMat;
     for (const bx of [-8.8, 0, 8.8]) {
@@ -844,7 +885,20 @@ export class CarShowroom {
       pavilion.add(strip);
     }
 
-    // Architectural concrete side shear walls & top parapet band
+    // Sleek flush recessed floor display bay champagne-gold LED frame
+    const floorStripGeoFB = trackGeo(this.res, new THREE.BoxGeometry(4.02, 0.012, 0.065));
+    const floorStripGeoLR = trackGeo(this.res, new THREE.BoxGeometry(0.065, 0.012, 5.76));
+    const floorBayFront = new THREE.Mesh(floorStripGeoFB, bayLightMat);
+    floorBayFront.position.set(0, 0.009, -2.88);
+    const floorBayBack = new THREE.Mesh(floorStripGeoFB, bayLightMat);
+    floorBayBack.position.set(0, 0.009, 2.88);
+    const floorBayLeft = new THREE.Mesh(floorStripGeoLR, bayLightMat);
+    floorBayLeft.position.set(-2.01, 0.009, 0);
+    const floorBayRight = new THREE.Mesh(floorStripGeoLR, bayLightMat);
+    floorBayRight.position.set(2.01, 0.009, 0);
+    this.scene.add(floorBayFront, floorBayBack, floorBayLeft, floorBayRight);
+
+    // Architectural dark basalt concrete side shear walls & top parapet band
     const wallLeft = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(2.2, 5.4, 7.6)), concreteMat);
     wallLeft.position.set(-14.2, 2.7, 0.2);
     wallLeft.castShadow = true;
@@ -855,9 +909,18 @@ export class CarShowroom {
     wallRight.position.x = 14.2;
     pavilion.add(wallRight);
 
-    // Tinted glass garage bay windows + dark anodized vertical mullions
+    // Vertical champagne-gold architectural reveal trims on shear walls
+    const wallTrimGeo = trackGeo(this.res, new THREE.BoxGeometry(0.12, 5.4, 0.14));
+    for (const wx of [-13.14, 13.14]) {
+      const wt = new THREE.Mesh(wallTrimGeo, champagneGoldMat);
+      wt.position.set(wx, 2.7, -3.56);
+      pavilion.add(wt);
+    }
+
+    // Tinted glass garage bay windows + dark anodized vertical mullions + champagne-gold hairline reveal
     const glassGeo = trackGeo(this.res, new THREE.BoxGeometry(7.9, 4.5, 0.12));
     const mullionGeo = trackGeo(this.res, new THREE.BoxGeometry(0.28, 4.9, 0.34));
+    const mullionGoldGeo = trackGeo(this.res, new THREE.BoxGeometry(0.06, 4.9, 0.06));
     for (const bx of [-8.8, 0, 8.8]) {
       const gl = new THREE.Mesh(glassGeo, garageGlassMat);
       gl.position.set(bx, 2.25, -2.55);
@@ -867,42 +930,61 @@ export class CarShowroom {
       const col = new THREE.Mesh(mullionGeo, darkSteelMat);
       col.position.set(mx, 2.45, -2.6);
       pavilion.add(col);
+      const mg = new THREE.Mesh(mullionGoldGeo, champagneGoldMat);
+      mg.position.set(mx, 2.45, -2.79);
+      pavilion.add(mg);
     }
 
-    // Cantilevered brushed-aluminum canopy overhang (reaches z = +10.2 world, height 4.9m!)
+    // Cantilevered brushed-titanium/obsidian canopy overhang (reaches z = +10.2 world, height 4.9m!)
     const canopyGeo = trackGeo(this.res, new THREE.BoxGeometry(33.2, 0.62, 11.4));
-    const canopy = new THREE.Mesh(canopyGeo, aluminumMat);
+    const canopy = new THREE.Mesh(canopyGeo, carbonMat);
     canopy.position.set(0, 5.15, -1.5);
     canopy.castShadow = true;
     canopy.receiveShadow = true;
     pavilion.add(canopy);
 
-    // Subtle carbon-fiber soffit trim band along front edge
-    const trim = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(33.4, 0.22, 0.35)), carbonMat);
-    trim.position.set(0, 4.82, -7.12);
-    pavilion.add(trim);
+    // Brushed champagne-gold architectural halo fascia band wrapping canopy front & sides
+    const goldFrontTop = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(33.5, 0.12, 0.24)), champagneGoldMat);
+    goldFrontTop.position.set(0, 5.42, -7.14);
+    pavilion.add(goldFrontTop);
+    const goldFrontBot = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(33.5, 0.12, 0.28)), champagneGoldMat);
+    goldFrontBot.position.set(0, 4.86, -7.14);
+    pavilion.add(goldFrontBot);
+    const goldSideGeo = trackGeo(this.res, new THREE.BoxGeometry(0.16, 0.12, 11.55));
+    for (const sx of [-16.65, 16.65]) {
+      const gsTop = new THREE.Mesh(goldSideGeo, champagneGoldMat);
+      gsTop.position.set(sx, 5.42, -1.5);
+      pavilion.add(gsTop);
+      const gsBot = new THREE.Mesh(goldSideGeo, champagneGoldMat);
+      gsBot.position.set(sx, 4.86, -1.5);
+      pavilion.add(gsBot);
+    }
 
-    // Clean minimalist architectural fascia sign ("APEX HORIZON")
+    // Clean minimalist architectural fascia sign ("APEX HORIZON") framed in brushed champagne-gold
     const signMat = trackMat(this.res, new THREE.MeshStandardMaterial({
       map: fasciaTex,
-      roughness: 0.36,
-      metalness: 0.22,
+      roughness: 0.32,
+      metalness: 0.28,
       emissiveMap: fasciaTex,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 0.18
+      emissive: new THREE.Color(0xfff2d6),
+      emissiveIntensity: 0.24
     }));
     const signBoard = new THREE.Mesh(trackGeo(this.res, new THREE.PlaneGeometry(11.2, 2.1)), signMat);
     signBoard.rotation.y = Math.PI;
-    signBoard.position.set(0, 5.95, -7.08);
+    signBoard.position.set(0, 6.02, -7.08);
     pavilion.add(signBoard);
 
-    const signBack = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(11.6, 2.3, 0.32)), darkSteelMat);
-    signBack.position.set(0, 5.95, -6.9);
+    const signBack = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(11.65, 2.34, 0.32)), darkSteelMat);
+    signBack.position.set(0, 6.02, -6.9);
     pavilion.add(signBack);
+    const signGoldTop = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(11.82, 0.08, 0.36)), champagneGoldMat);
+    signGoldTop.position.set(0, 7.21, -6.9);
+    pavilion.add(signGoldTop);
 
-    // Concrete colonnade support columns near z = +12.4 world (clear of 10.5m orbit!)
+    // Sculpted basalt colonnade support columns near z = +12.4 world (clear of 10.5m orbit!)
     const colGeo = trackGeo(this.res, new THREE.CylinderGeometry(0.24, 0.28, 4.9, 12));
-    const baseCollarGeo = trackGeo(this.res, new THREE.CylinderGeometry(0.36, 0.4, 0.28, 12));
+    const baseCollarGeo = trackGeo(this.res, new THREE.CylinderGeometry(0.36, 0.4, 0.26, 12));
+    const topRingGeo = trackGeo(this.res, new THREE.CylinderGeometry(0.27, 0.27, 0.12, 12));
     for (const cx of [-13.2, -4.4, 4.4, 13.2]) {
       const cMesh = new THREE.Mesh(colGeo, concreteMat);
       cMesh.position.set(cx, 2.45, -3.6);
@@ -910,15 +992,24 @@ export class CarShowroom {
       cMesh.receiveShadow = true;
       pavilion.add(cMesh);
 
-      const collar = new THREE.Mesh(baseCollarGeo, darkSteelMat);
-      collar.position.set(cx, 0.14, -3.6);
+      const collar = new THREE.Mesh(baseCollarGeo, champagneGoldMat);
+      collar.position.set(cx, 0.13, -3.6);
       pavilion.add(collar);
+      const topRing = new THREE.Mesh(topRingGeo, champagneGoldMat);
+      topRing.position.set(cx, 4.78, -3.6);
+      pavilion.add(topRing);
     }
 
-    // Warm recessed canopy accent strip lighting under front fascia
-    const canopyStrip = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(29.0, 0.08, 0.18)), bayLightMat);
-    canopyStrip.position.set(0, 4.82, -6.4);
-    pavilion.add(canopyStrip);
+    // Continuous warm champagne-gold recessed cove light strips along front & side overhang soffits
+    const canopyStripFront = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(31.8, 0.065, 0.16)), bayLightMat);
+    canopyStripFront.position.set(0, 4.82, -6.58);
+    pavilion.add(canopyStripFront);
+    const canopyStripSideGeo = trackGeo(this.res, new THREE.BoxGeometry(0.14, 0.065, 10.2));
+    for (const sx of [-15.85, 15.85]) {
+      const cs = new THREE.Mesh(canopyStripSideGeo, bayLightMat);
+      cs.position.set(sx, 4.82, -1.5);
+      pavilion.add(cs);
+    }
 
     // Sleek low paddock accent bollards along the garage apron border
     const bollardGeo = trackGeo(this.res, new THREE.CylinderGeometry(0.085, 0.1, 0.92, 10));
@@ -936,7 +1027,7 @@ export class CarShowroom {
 
     this.scene.add(pavilion);
 
-    // 3) Scenic Stone Retaining Wall & Coastal Overlook Guardrail (radius >= 16m, completely unobstructed!)
+    // 3) Scenic Stone Retaining Wall & Luxury Glass Coastal Overlook Balustrade (radius >= 16m!)
     const stoneWallMat = trackMat(this.res, new THREE.MeshStandardMaterial({
       color: 0xe6ddd2,
       map: realTex.cliffRockAlbedo,
@@ -947,22 +1038,31 @@ export class CarShowroom {
       metalness: 0.02
     }));
 
-    const wallGeo = trackGeo(this.res, new THREE.BoxGeometry(48, 1.05, 0.78));
+    const wallGeo = trackGeo(this.res, new THREE.BoxGeometry(48, 0.92, 0.78));
     scalePlaneUVs(wallGeo, 10, 0.8);
     const frontWall = new THREE.Mesh(wallGeo, stoneWallMat);
-    frontWall.position.set(0, 0.525, -16.8);
+    frontWall.position.set(0, 0.46, -16.8);
     frontWall.castShadow = true;
     frontWall.receiveShadow = true;
     this.scene.add(frontWall);
 
-    // Brushed steel coastal overlook top rail + vertical stanchions
-    const railBar = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(48.2, 0.08, 0.1)), aluminumMat);
-    railBar.position.set(0, 1.38, -16.8);
+    // Dark basalt coping cap + smoked architectural glass balustrade + brushed champagne-gold top rail
+    const wallCap = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(48.3, 0.12, 0.92)), concreteMat);
+    wallCap.position.set(0, 0.96, -16.8);
+    this.scene.add(wallCap);
+
+    const overlookGlass = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(48.0, 0.44, 0.06)), balustradeGlassMat);
+    overlookGlass.position.set(0, 1.24, -16.8);
+    this.scene.add(overlookGlass);
+
+    const railBar = new THREE.Mesh(trackGeo(this.res, new THREE.BoxGeometry(48.4, 0.075, 0.11)), champagneGoldMat);
+    railBar.position.set(0, 1.48, -16.8);
     this.scene.add(railBar);
-    const stGeo = trackGeo(this.res, new THREE.BoxGeometry(0.08, 0.42, 0.08));
+
+    const stGeo = trackGeo(this.res, new THREE.BoxGeometry(0.08, 0.50, 0.09));
     for (let sx = -22; sx <= 22; sx += 3.6) {
       const st = new THREE.Mesh(stGeo, darkSteelMat);
-      st.position.set(sx, 1.18, -16.8);
+      st.position.set(sx, 1.24, -16.8);
       this.scene.add(st);
     }
 

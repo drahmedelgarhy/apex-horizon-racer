@@ -2447,21 +2447,21 @@ export function getTimeOfDayLighting(
 
   return {
     tod: 'day',
-    sunDir: new THREE.Vector3(0.42, 0.58, -0.70).normalize(),
-    sunColor: 0xfff5e0,
-    sunIntensity: 2.38,
-    hemiSkyColor: 0xdbeafe,
-    hemiGroundColor: trackDef.terrainColor,
-    hemiIntensity: 0.96,
-    skyTop: trackDef.skyTop,
-    skyHorizon: trackDef.skyHorizon,
-    fogColor: trackDef.fogColor,
-    fogDensityScale: 1.0,
-    cloudTintTop: 0xfafcff,
-    cloudTintBottom: 0x7c90a8,
-    cloudDensity: 0.56,
+    sunDir: new THREE.Vector3(0.48, 0.44, -0.76).normalize(),
+    sunColor: 0xfff1d8,
+    sunIntensity: 3.55,
+    hemiSkyColor: 0xc6e2ff,
+    hemiGroundColor: mixHex(trackDef.terrainColor, 0x6f5a40, 0.28),
+    hemiIntensity: 0.78,
+    skyTop: 0x1e66b8,
+    skyHorizon: mixHex(trackDef.skyHorizon, 0xcbe4fa, 0.55),
+    fogColor: mixHex(trackDef.fogColor, 0xb6d4ee, 0.50),
+    fogDensityScale: 0.72,
+    cloudTintTop: 0xfffaf2,
+    cloudTintBottom: 0x667f9e,
+    cloudDensity: 0.50,
     waterTint: trackDef.waterColor,
-    exposure: 1.06
+    exposure: 1.04
   };
 }
 
@@ -3352,9 +3352,9 @@ if ( uApexHazeStrength > 0.001 ) {
   vec3 _hazeDir = normalize( vApexHazeWorldPos - cameraPosition );
   float _hazeSun = pow( max( dot( _hazeDir, normalize( uApexHazeSunDir ) ), 0.0001 ), 5.0 );
   float _hazeLow = 1.0 - smoothstep( -10.0, 120.0, vApexHazeWorldPos.y );
-  float _hazeAmt = fogFactor * ( _hazeSun * 0.28 + _hazeLow * 0.14 ) * uApexHazeStrength;
+  float _hazeAmt = fogFactor * ( _hazeSun * 0.24 + _hazeLow * 0.085 ) * uApexHazeStrength;
   vec3 _hazeWarm = mix( uApexHazeColor, vec3( 1.0, 0.91, 0.76 ), _hazeSun * 0.55 );
-  gl_FragColor.rgb = mix( gl_FragColor.rgb, _hazeWarm, clamp( _hazeAmt, 0.0, 0.42 ) );
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, _hazeWarm, clamp( _hazeAmt, 0.0, 0.34 ) );
 }
 #endif`
       );

@@ -616,11 +616,11 @@ body,
 
 .hud-progress-track {
   position: absolute;
-  bottom: 16px;
+  bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(420px, 52vw);
-  height: 8px;
+  width: min(380px, 42vw);
+  height: 7px;
   background: rgba(15, 23, 42, 0.72);
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.24);
@@ -694,14 +694,15 @@ body,
 
 .hud-controls-hint {
   position: absolute;
-  bottom: 16px;
+  bottom: 26px;
   left: 16px;
   background: var(--bg-glass);
   border: 1px solid var(--border-soft);
   border-radius: 10px;
-  padding: 6px 11px;
-  font-size: 11px;
+  padding: 4px 10px;
+  font-size: 10.5px;
   color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .countdown-center {
@@ -1109,4 +1110,184 @@ body,
   border-color: #22c55e;
   color: #86efac;
 }
+
+/* ─── APEX HORIZON v6: Futuristic Modern Luxury Design Layer ─── */
+:root {
+  --lux-champagne: #e8c686;
+  --lux-obsidian: rgba(7, 10, 18, 0.80);
+  --lux-border: rgba(232, 198, 134, 0.24);
+  --lux-border-hi: rgba(232, 198, 134, 0.62);
+}
+
+.brand-badge {
+  background: linear-gradient(135deg, #e8c686 0%, #c8923c 55%, #8f5c1a 100%);
+  color: #090d16;
+  box-shadow: 0 4px 18px rgba(232, 198, 134, 0.36);
+  border: 1px solid rgba(255, 241, 208, 0.55);
+}
+
+.car-card-floating,
+.pill,
+.seg-control,
+.track-card,
+.hud-speedo,
+.hud-box,
+.drawer-panel {
+  background: var(--lux-obsidian);
+  border-color: var(--lux-border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.track-card.active {
+  border-color: var(--lux-border-hi);
+  background: linear-gradient(135deg, rgba(232, 198, 134, 0.16), rgba(11, 15, 26, 0.9));
+}
+
+.seg-btn.active {
+  background: linear-gradient(135deg, #e8c686, #d97706);
+  color: #0b0f19;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #f0c97e 0%, #d97706 100%);
+  border-color: rgba(255, 236, 195, 0.65);
+  color: #0a0d16;
+  box-shadow: 0 8px 24px rgba(217, 119, 6, 0.35);
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #f8da9e 0%, #ea580c 100%);
+}
+
+/* 14-Car Luxury Fleet Quick-Switcher Bar in Showroom Hub */
+.car-fleet-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto 6px;
+  pointer-events: auto;
+}
+.fleet-arrow {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 44px;
+  border-radius: 11px;
+  border: 1px solid var(--lux-border);
+  background: var(--lux-obsidian);
+  color: var(--lux-champagne);
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+.fleet-arrow:hover {
+  border-color: var(--lux-border-hi);
+  background: rgba(232, 198, 134, 0.16);
+}
+.car-fleet-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 2px;
+  flex: 1;
+}
+.car-fleet-strip::-webkit-scrollbar {
+  display: none;
+}
+.fleet-pill {
+  flex: 0 0 auto;
+  min-width: 128px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 12, 22, 0.78);
+  backdrop-filter: blur(10px);
+  color: var(--text-main);
+  font-family: 'Cairo', sans-serif;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.fleet-pill:hover {
+  border-color: var(--lux-border-hi);
+  background: rgba(20, 26, 40, 0.88);
+}
+.fleet-pill.active {
+  border-color: var(--lux-champagne);
+  background: linear-gradient(135deg, rgba(232, 198, 134, 0.24), rgba(14, 18, 30, 0.92));
+  box-shadow: 0 4px 16px rgba(232, 198, 134, 0.22);
+}
+.fleet-pill-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.fleet-brand {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  color: var(--lux-champagne);
+}
+.fleet-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+.fleet-name {
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  color: #f8fafc;
+}
+.fleet-cat {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.hub-shell.drawer-open .car-fleet-wrap {
+  display: none;
+}
+
+/* Race HUD Pro Drift Toggle & Instant Road Recovery Button */
+.btn-drift-mode {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(180, 83, 9, 0.42));
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+}
+.btn-drift-mode.grip {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(30, 64, 175, 0.38));
+  border-color: rgba(125, 211, 252, 0.55);
+  color: #e0f2fe;
+}
+.btn-recover {
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(232, 198, 134, 0.48);
+  color: var(--lux-champagne);
+}
+.btn-recover:hover {
+  background: rgba(232, 198, 134, 0.2);
+  border-color: var(--lux-champagne);
+}
+
+@media (max-width: 820px) {
+  .car-fleet-wrap {
+    margin-bottom: 4px;
+  }
+  .fleet-pill {
+    min-width: 110px;
+    padding: 5px 8px;
+  }
+}
+
 

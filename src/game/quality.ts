@@ -170,30 +170,32 @@ export class PerformanceMonitor {
   }
 
   public recordFrame(dtMs: number, renderer: THREE.WebGLRenderer): PerformanceSnapshot {
-    if (dtMs > 0.5 && dtMs < 500) {
+    if (Number.isFinite(dtMs) && dtMs > 0.5 && dtMs < 10000) {
       this.samples.push(dtMs);
       if (this.samples.length > this.maxSamples) this.samples.shift();
     }
     const len = this.samples.length;
+    let avg = dtMs > 0.5 ? dtMs : 16.6;
+    let p95 = avg;
     if (len > 0) {
       let sum = 0;
       for (let i = 0; i < len; i++) sum += this.samples[i];
-      const avg = sum / len;
+      avg = sum / len;
       const sorted = [...this.samples].sort((a, b) => a - b);
-      const p95 = sorted[Math.min(len - 1, Math.floor(len * 0.95))];
-      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
-      this.lastSnap = {
-        fps: Math.round(1000 / Math.max(1, avg)),
-        avgFrameMs: Number(avg.toFixed(2)),
-        p95FrameMs: Number(p95.toFixed(2)),
-        drawCalls: renderer.info.render.calls,
-        triangles: renderer.info.render.triangles,
-        geometries: renderer.info.memory.geometries,
-        textures: renderer.info.memory.textures,
-        heapMB: mem ? Number((mem.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null,
-        preset: this.preset
-      };
+      p95 = sorted[Math.min(len - 1, Math.floor(len * 0.95))];
     }
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    this.lastSnap = {
+      fps: Math.max(1, Math.round(1000 / Math.max(1, avg))),
+      avgFrameMs: Number(avg.toFixed(2)),
+      p95FrameMs: Number(p95.toFixed(2)),
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      heapMB: mem ? Number((mem.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null,
+      preset: this.preset
+    };
     (window as unknown as { __APEX_METRICS__?: PerformanceSnapshot }).__APEX_METRICS__ = this.lastSnap;
     return this.lastSnap;
   }

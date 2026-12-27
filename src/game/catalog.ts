@@ -358,12 +358,35 @@ export const HEADLIGHT_TINT_OPTIONS: { id: HeadlightTintId; nameAr: string; hex:
 
 export const CALIPER_SWATCHES = ['#ef4444', '#f97316', '#facc15', '#22d3ee', '#22c55e', '#e2e8f0'];
 
+export const COLOR_NAMES_AR: Record<string, string> = {
+  '#1f2329': 'رمادي جرافيت كربوني',
+  '#c82333': 'أحمر سباقات إيطالي',
+  '#f97316': 'برتقالي مكلارين',
+  '#eab308': 'أصفر لامبورجيني',
+  '#16a34a': 'أخضر بريطاني رياضي',
+  '#0284c7': 'أزرق ساحلي معدني',
+  '#4f46e5': 'نيلي ملكي',
+  '#f8fafc': 'أبيض لؤلؤي ثلجي',
+  '#52525b': 'رمادي تيتانيوم',
+  '#0f766e': 'أخضر زمردي داكن',
+  '#be123c': 'قرمزي ياقوتي',
+  '#84cc16': 'أخضر ليموني سباقي',
+  '#22d3ee': 'سماوي كهربائي',
+  '#facc15': 'ذهبي سباقي',
+  '#ef4444': 'أحمر كاليبر بريمبو',
+  '#10b981': 'أخضر نيون رياضي',
+  '#a855f7': 'بنفسجي معدني',
+  '#0ea5e9': 'أزرق سماوي',
+  '#22c55e': 'أخضر حلبات',
+  '#e2e8f0': 'فضي ألومنيوم'
+};
+
 export const TRACKS: TrackDef[] = [
   {
     id: 'sierra_canyon',
     nameAr: 'وادي سييرا السماوي',
     nameEn: 'Sierra Canyon Skyway',
-    subtitleAr: 'طريق جبلي وسط الصنوبر → منحدر برتقالي → Loop 360° → منطادان → خط نهاية بدخان وردي',
+    subtitleAr: 'طريق جبلي متصل وسط الصنوبر → نفق صخري بصدى حقيقي → جسر ساحلي فوق المحيط → أسفلت مبلل → خط النهاية',
     lengthLabel: '3.6 KM',
     difficultyAr: 'متوسط',
     skyTop: 0x3b82d6,
@@ -378,7 +401,7 @@ export const TRACKS: TrackDef[] = [
     id: 'red_rock_volcano',
     nameAr: 'حافة الصخور الحمراء',
     nameEn: 'Red Rock Ridge',
-    subtitleAr: 'منعطفات سريعة بين الجبال الحمراء مع قفزتين سماويتين ودوران رأسي مزدوج الإثارة',
+    subtitleAr: 'منعطفات جبلية مائلة بين صخور الوادي الأحمر وجسور حجرية مرتفعة ونفق صخري سريع',
     lengthLabel: '3.8 KM',
     difficultyAr: 'سريع',
     skyTop: 0x2563eb,
@@ -393,7 +416,7 @@ export const TRACKS: TrackDef[] = [
     id: 'pacific_horizon',
     nameAr: 'ساحل هورايزون السريع',
     nameEn: 'Pacific Coast Skyway',
-    subtitleAr: 'مضمار ساحلي مفتوح فوق البحر مع بوابات تسريع وقفزات طيران طويلة حتى الشاطئ',
+    subtitleAr: 'طريق ساحلي مفتوح على حافة المحيط بمنعطفات مائلة وأسفلت رطب برذاذ البحر حتى خط النهاية',
     lengthLabel: '3.5 KM',
     difficultyAr: 'ممتاز للمبتدئين',
     skyTop: 0x1d7ed8,

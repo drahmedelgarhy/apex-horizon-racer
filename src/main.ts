@@ -13,6 +13,7 @@ import {
   BUMPER_OPTIONS,
   CALIPER_SWATCHES,
   CHASSIS_LIST,
+  COLOR_NAMES_AR,
   computeCarStats,
   createAICarForPI,
   createStarterCar,
@@ -591,6 +592,20 @@ function forceStartLobbyNow(): void {
   }
 }
 
+function pulseTransitionCurtain(): void {
+  let curtain = document.getElementById('transition-curtain');
+  if (!curtain) {
+    curtain = document.createElement('div');
+    curtain.id = 'transition-curtain';
+    curtain.className = 'transition-curtain';
+    document.body.appendChild(curtain);
+  }
+  curtain.classList.add('show');
+  window.setTimeout(() => {
+    curtain?.classList.remove('show');
+  }, 260);
+}
+
 function launchRace(opts: {
   trackId: TrackId;
   playerCar: CarBuild;
@@ -601,10 +616,12 @@ function launchRace(opts: {
   aiSpecs: AISpec[];
   playerSlot: number;
 }): void {
+  pulseTransitionCurtain();
   state.screen = 'racing';
   state.drawerOpen = false;
   state.finishSummary = null;
   state.savedFinishResult = false;
+  showroom?.setDrawerOffset(false);
   showroom?.setVisible(false);
   raceStage.style.display = 'block';
   raceEngine?.dispose();
@@ -630,7 +647,7 @@ function launchRace(opts: {
         }
       }
     });
-  }, 16);
+  }, 24);
 }
 
 async function saveRaceOutcome(summary: RaceFinishSummary): Promise<void> {
@@ -660,11 +677,13 @@ async function saveRaceOutcome(summary: RaceFinishSummary): Promise<void> {
 }
 
 function exitRaceToHub(): void {
+  pulseTransitionCurtain();
   closeSocket();
   raceEngine?.dispose();
   raceEngine = null;
   raceStage.style.display = 'none';
   showroom?.setVisible(true);
+  showroom?.setDrawerOffset(false);
   showroom?.setCar(state.activeCar);
   state.screen = 'hub';
   state.finishSummary = null;
@@ -683,7 +702,9 @@ function updateRaceHUD(hud: RaceHUDState): void {
   const elSpeed = document.getElementById('hud-speed');
   if (elSpeed) elSpeed.textContent = String(hud.speedKmh);
   const elGear = document.getElementById('hud-gear');
-  if (elGear) elGear.textContent = hud.gearLabel === 'R' ? 'R' : `G${hud.gearLabel}`;
+  if (elGear) {
+    elGear.textContent = hud.gearLabel === 'R' || hud.gearLabel === 'N' ? hud.gearLabel : `G${hud.gearLabel}`;
+  }
   const elRpm = document.getElementById('hud-rpm');
   if (elRpm) elRpm.style.width = `${Math.max(4, Math.min(100, hud.rpmNorm * 100))}%`;
   const elNitro = document.getElementById('hud-nitro');
@@ -693,10 +714,17 @@ function updateRaceHUD(hud: RaceHUDState): void {
   const elTime = document.getElementById('hud-time');
   if (elTime) elTime.textContent = formatMs(hud.elapsedMs);
 
+  const elAbs = document.getElementById('hud-abs');
+  if (elAbs) elAbs.classList.toggle('active', hud.absActive);
+  const elTcs = document.getElementById('hud-tcs');
+  if (elTcs) elTcs.classList.toggle('active', hud.tcsActive);
+
   const elSurf = document.getElementById('hud-surface');
   if (elSurf) {
     elSurf.textContent = hud.isDrifting
-      ? '🔥 دريفت!'
+      ? `🔥 دريفت ${hud.driftAngleDeg}°`
+      : hud.inTunnel
+      ? '🏔️ نفق صخري'
       : SURFACE_LABELS[hud.surface] || 'أسفلت جاف';
   }
   const elCamBtn = document.getElementById('btn-cam');
@@ -717,13 +745,46 @@ function updateRaceHUD(hud: RaceHUDState): void {
     if (lb) lb.textContent = hud.skillLabel || (hud.isAirborne ? 'AIR TIME' : hud.isDrafting ? 'DRAFTING' : '');
   }
 
+  // F1/GT 5-Light Start Gantry + Interactive Launch Control RPM Sweet Spot
   const elCount = document.getElementById('hud-countdown');
   if (elCount) {
     if (hud.phase === 'countdown') {
-      elCount.style.display = 'block';
-      elCount.textContent = hud.countdownNum > 0 ? String(hud.countdownNum) : 'GO!';
+      elCount.style.display = 'flex';
+      for (let i = 1; i <= 5; i++) {
+        const bulb = document.getElementById(`start-light-${i}`);
+        if (bulb) {
+          bulb.classList.toggle('red', hud.lightsLit >= i && hud.lightsLit <= 5);
+          bulb.classList.toggle('green', hud.lightsLit >= 6);
+        }
+      }
+      const needle = document.getElementById('launch-rpm-needle');
+      if (needle) needle.style.width = `${Math.max(4, Math.min(100, hud.launchRpmNorm * 100))}%`;
+      const hint = document.getElementById('launch-rpm-title');
+      if (hint) {
+        hint.textContent = hud.launchOverRev
+          ? '⚠️ RPM مرتفع جداً — خفّف البنزين قليلاً!'
+          : hud.launchInSweetSpot
+          ? '✅ مثالي! ثبّت الـ RPM داخل المنطقة الخضراء!'
+          : 'اضغط بنزين (W) وثبّت الـ RPM في المنطقة الخضراء للانطلاق المثالي';
+      }
     } else {
       elCount.style.display = 'none';
+    }
+  }
+
+  const elLaunchBanner = document.getElementById('hud-launch-banner');
+  if (elLaunchBanner) {
+    if (hud.launchBannerActive) {
+      elLaunchBanner.style.opacity = '1';
+      elLaunchBanner.className = `launch-banner ${hud.launchResult === 'wheelspin' ? 'wheelspin' : hud.launchResult === 'bog' ? 'bog' : ''}`;
+      elLaunchBanner.textContent =
+        hud.launchResult === 'perfect'
+          ? '🚀 انطلاقة مثالية! PERFECT LAUNCH'
+          : hud.launchResult === 'wheelspin'
+          ? '🔥 تفحيط قوي! WHEELSPIN'
+          : 'انطلاقة هادئة — ارفع الـ RPM المرة القادمة';
+    } else {
+      elLaunchBanner.style.opacity = '0';
     }
   }
 }
@@ -776,14 +837,20 @@ function renderDrawerContent(): string {
       <div>
         <div class="section-label">لون الطلاء الأساسي</div>
         <div class="swatch-row">
-          ${PAINT_SWATCHES.map((hex) => `<button class="swatch ${car.bodyConfig.paintColor === hex ? 'active' : ''}" style="background:${hex}" data-paint="${hex}"></button>`).join('')}
+          ${PAINT_SWATCHES.map((hex) => {
+            const label = COLOR_NAMES_AR[hex] || hex;
+            return `<button class="swatch ${car.bodyConfig.paintColor === hex ? 'active' : ''}" style="background:${hex}" data-paint="${hex}" title="${label}" aria-label="${label}"></button>`;
+          }).join('')}
         </div>
       </div>
 
       <div>
         <div class="section-label">اللون الرياضي الثانوي (Accent)</div>
         <div class="swatch-row">
-          ${ACCENT_SWATCHES.map((hex) => `<button class="swatch ${car.bodyConfig.accentColor === hex ? 'active' : ''}" style="background:${hex}" data-accent="${hex}"></button>`).join('')}
+          ${ACCENT_SWATCHES.map((hex) => {
+            const label = COLOR_NAMES_AR[hex] || hex;
+            return `<button class="swatch ${car.bodyConfig.accentColor === hex ? 'active' : ''}" style="background:${hex}" data-accent="${hex}" title="${label}" aria-label="${label}"></button>`;
+          }).join('')}
         </div>
       </div>
 
@@ -841,7 +908,10 @@ function renderDrawerContent(): string {
           ${HEADLIGHT_TINT_OPTIONS.map((h) => `<button class="chip ${hl === h.id ? 'active' : ''}" data-headlight="${h.id}"><span>${h.nameAr}</span></button>`).join('')}
         </div>
         <div class="swatch-row" style="margin-top:7px;">
-          ${CALIPER_SWATCHES.map((hex) => `<button class="swatch ${cal === hex ? 'active' : ''}" style="background:${hex}" data-caliper="${hex}" title="لون فك الفرامل"></button>`).join('')}
+          ${CALIPER_SWATCHES.map((hex) => {
+            const label = `فك فرامل — ${COLOR_NAMES_AR[hex] || hex}`;
+            return `<button class="swatch ${cal === hex ? 'active' : ''}" style="background:${hex}" data-caliper="${hex}" title="${label}" aria-label="${label}"></button>`;
+          }).join('')}
         </div>
       </div>
 
@@ -995,7 +1065,7 @@ function renderUI(): void {
 
         <div class="hud-dist-box">
           <div style="font-size:11px; color:var(--text-dim);">المسافة للنهاية</div>
-          <div id="hud-dist" class="ltr" style="font-size:20px; font-weight:700;">3.06 KM</div>
+          <div id="hud-dist" class="ltr" style="font-size:20px; font-weight:700;">${trackDef.lengthLabel}</div>
         </div>
 
         <div id="hud-surface" class="hud-surface-pill">أسفلت جاف</div>
@@ -1005,9 +1075,26 @@ function renderUI(): void {
           <div id="hud-skill-label" class="hud-skill-badge">SPEED</div>
         </div>
 
-        <div id="hud-countdown" class="countdown-center" style="display:none;">3</div>
+        <div id="hud-countdown" class="countdown-center" style="display:flex;">
+          <div class="start-lights-bar" aria-label="أضواء الانطلاق">
+            <span id="start-light-1" class="start-light"></span>
+            <span id="start-light-2" class="start-light"></span>
+            <span id="start-light-3" class="start-light"></span>
+            <span id="start-light-4" class="start-light"></span>
+            <span id="start-light-5" class="start-light"></span>
+          </div>
+          <div class="launch-rpm-box">
+            <div id="launch-rpm-title" class="launch-rpm-title">اضغط بنزين (W) وثبّت الـ RPM في المنطقة الخضراء للانطلاق المثالي</div>
+            <div class="launch-rpm-track">
+              <div class="launch-sweet-zone"></div>
+              <div id="launch-rpm-needle" class="launch-rpm-needle" style="width:12%;"></div>
+            </div>
+          </div>
+        </div>
 
-        <div class="hud-controls-hint ltr">W/↑ Gas · S/↓ Brake & Rev · A/D Steer · Space Drift · Shift Nitro · C Cam</div>
+        <div id="hud-launch-banner" class="launch-banner" style="opacity:0;">🚀 انطلاقة مثالية!</div>
+
+        <div class="hud-controls-hint">W/↑ بنزين · S/↓ فرامل ورجوع R · A/D توجيه · Space دريفت · Shift نيترو · C الكاميرا</div>
 
         <div class="hud-progress-track">
           <div id="hud-prog" class="hud-progress-fill" style="width:0%;"></div>
@@ -1015,12 +1102,16 @@ function renderUI(): void {
 
         <div class="hud-speedo">
           <div class="speed-top-row">
-            <span id="hud-gear" class="gear-badge ltr">G1</span>
+            <span id="hud-gear" class="gear-badge ltr">N</span>
             <span class="ltr">KM/H</span>
           </div>
           <div id="hud-speed" class="speed-val">0</div>
           <div class="rpm-bar"><div id="hud-rpm" class="rpm-fill" style="width:15%;"></div></div>
           <div class="nitro-bar"><div id="hud-nitro" class="nitro-fill" style="width:100%;"></div></div>
+          <div class="assist-row">
+            <span id="hud-abs" class="assist-pill">ABS</span>
+            <span id="hud-tcs" class="assist-pill">TCS</span>
+          </div>
         </div>
       </div>
 
@@ -1083,14 +1174,15 @@ function renderUI(): void {
     return;
   }
 
-  // HUB SCREEN
+  // HUB SCREEN — shift car camera left cleanly whenever the customization drawer opens!
+  showroom?.setDrawerOffset(state.drawerOpen);
   uiLayer.innerHTML = `
     <div class="topbar">
       <div class="brand">
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub">سباقات نهارية • مضامير سماوية • بناء وتطوير السيارات</div>
+          <div class="brand-sub">سباقات نهارية • طرق جبلية وساحلية واقعية • بناء وتطوير السيارات</div>
         </div>
       </div>
 
@@ -1111,7 +1203,7 @@ function renderUI(): void {
       </div>
     </div>
 
-    <div class="hub-shell">
+    <div class="hub-shell ${state.drawerOpen ? 'drawer-open' : ''}">
       <div class="hub-top-grid">
         <div class="car-card-floating">
           <div class="car-title-row">

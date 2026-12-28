@@ -55,24 +55,63 @@ body,
   position: absolute;
   left: 0;
   top: 0;
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px 2px 5px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
   direction: ltr;
   font-family: 'Chakra Petch', sans-serif;
-  backdrop-filter: blur(5px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 }
 .rival-tag.online {
-  background: rgba(14, 165, 233, 0.88);
-  color: #fff;
-  border: 1px solid #bae6fd;
+  background: rgba(8, 25, 44, 0.88);
+  color: #f8fafc;
+  border: 1px solid rgba(56, 189, 248, 0.72);
 }
-.rival-tag.ai {
-  background: rgba(15, 23, 42, 0.72);
-  color: #e2e8f0;
-  border: 1px solid rgba(255, 255, 255, 0.24);
+.rival-tag.circuit {
+  background: rgba(8, 12, 22, 0.84);
+  color: #f1f5f9;
+  border: 1px solid rgba(232, 198, 134, 0.38);
+}
+.rtag-pi {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  background: rgba(232, 198, 134, 0.22);
+  color: #fde68a;
+  border: 1px solid rgba(232, 198, 134, 0.42);
+}
+.rtag-live {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
+  color: #ffffff;
+}
+.rtag-name {
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.live-inline-tag {
+  display: inline-block;
+  font-style: normal;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 0 5px;
+  margin-inline-start: 4px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.24);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
 }
 
 /* Top Bar */
@@ -2703,3 +2742,236 @@ body,
     font-size: 11px;
   }
 }
+
+/* ─── APEX HORIZON v10: Real 3D WebGL Studio Portraits, Vector Icons & Arc Speedo ─── */
+.ui-svg-icon {
+  display: inline-block;
+  vertical-align: -0.18em;
+  flex-shrink: 0;
+}
+
+.btn .ui-svg-icon,
+.pill .ui-svg-icon,
+.seg-btn .ui-svg-icon,
+.fleet-gallery-btn .ui-svg-icon {
+  margin-inline-end: 2px;
+}
+
+img.car-3d-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  user-select: none;
+}
+
+img.car-3d-thumb.ready {
+  opacity: 1;
+  transform: scale(1.03);
+}
+
+/* Bottom Hub 3D Fleet Carousel Cards */
+.fleet-pill.fleet-pill-3d {
+  width: 148px;
+  min-width: 148px;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 13px;
+  background: linear-gradient(165deg, rgba(12, 17, 30, 0.9), rgba(7, 10, 18, 0.95));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.fleet-pill.fleet-pill-3d.active {
+  border-color: var(--lux-champagne);
+  background: linear-gradient(165deg, rgba(232, 198, 134, 0.2), rgba(11, 15, 26, 0.96));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 18px rgba(232, 198, 134, 0.24);
+}
+
+.fleet-pill-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 62px;
+  background:
+    radial-gradient(110% 85% at 50% 66%, rgba(56, 74, 110, 0.52) 0%, rgba(7, 10, 18, 0.96) 76%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.fleet-pill-3d:hover img.car-3d-thumb.ready,
+.fleet-pill-3d.active img.car-3d-thumb.ready {
+  transform: scale(1.09);
+}
+
+.fleet-pill-tier {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #070b12;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
+}
+
+.fleet-pill-drive {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(6, 9, 17, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.fleet-pill-meta {
+  width: 100%;
+  padding: 5px 9px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.fleet-pill-meta .fleet-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 14-Car 3D Showroom Modal Viewports */
+.fleet-card-3d-viewport {
+  position: relative;
+  width: calc(100% + 24px);
+  margin: -11px -12px 4px;
+  height: 132px;
+  background:
+    radial-gradient(115% 88% at 50% 65%, rgba(62, 82, 122, 0.52) 0%, rgba(6, 9, 17, 0.98) 78%);
+  border-bottom: 1px solid rgba(232, 198, 134, 0.22);
+  overflow: hidden;
+}
+
+.fleet-card-3d-viewport::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 28px;
+  background: linear-gradient(180deg, rgba(6, 9, 17, 0) 0%, rgba(12, 18, 32, 0.72) 100%);
+  pointer-events: none;
+}
+
+.fleet-gallery-card:hover .fleet-card-3d-viewport img.car-3d-thumb.ready {
+  transform: scale(1.1);
+}
+
+.fleet-card-3d-badges {
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  right: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.fleet-card-drive-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: #f8fafc;
+  background: rgba(6, 9, 17, 0.82);
+  border: 1px solid rgba(232, 198, 134, 0.36);
+  backdrop-filter: blur(6px);
+}
+
+.fleet-card-specs span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fleet-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 3D Motorsport Arc Tachometer in Race HUD */
+.hud-speedo.hud-speedo-3d {
+  position: absolute;
+  overflow: hidden;
+  background: linear-gradient(165deg, rgba(10, 15, 28, 0.88), rgba(6, 9, 18, 0.94));
+  border: 1px solid rgba(232, 198, 134, 0.34);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.speedo-arc-svg {
+  width: 138px;
+  height: 78px;
+  margin: -4px auto -54px;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 0 8px rgba(232, 198, 134, 0.25));
+}
+
+.hud-speedo-3d .speed-top-row,
+.hud-speedo-3d .speed-val {
+  position: relative;
+  z-index: 1;
+}
+
+.speed-unit-lbl {
+  font-family: 'Chakra Petch', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: rgba(232, 198, 134, 0.85);
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .fleet-pill.fleet-pill-3d {
+    width: 124px;
+    min-width: 124px;
+  }
+  .fleet-pill-3d-stage {
+    height: 40px;
+  }
+  .fleet-pill-meta {
+    padding: 3px 7px 4px;
+  }
+  .speedo-arc-svg {
+    width: 100px;
+    height: 56px;
+    margin: -4px auto -40px;
+  }
+}
+
+@media (max-width: 700px) and (orientation: portrait) {
+  .fleet-pill.fleet-pill-3d {
+    width: 132px;
+    min-width: 132px;
+  }
+  .fleet-pill-3d-stage {
+    height: 50px;
+  }
+  .speedo-arc-svg {
+    width: 104px;
+    height: 58px;
+    margin: -4px auto -42px;
+  }
+}
+

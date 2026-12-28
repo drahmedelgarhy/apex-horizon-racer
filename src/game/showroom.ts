@@ -620,6 +620,18 @@ export class CarShowroom {
 
   private carRig: MaybeDisposableCarRig | null = null;
   private carGroup: THREE.Group | null = null;
+  private sweepKeyLight: THREE.SpotLight;
+  private rimLightFront: THREE.PointLight;
+  private rimLightRear: THREE.PointLight;
+
+  // Shared WebGL offscreen studio for real 3D car portraits (zero extra WebGL context!)
+  private thumbCache = new Map<string, string>();
+  private thumbScene: THREE.Scene | null = null;
+  private thumbCamera: THREE.PerspectiveCamera | null = null;
+  private thumbTarget: THREE.WebGLRenderTarget | null = null;
+  private thumbPixels: Uint8Array | null = null;
+  private thumbCanvas: HTMLCanvasElement | null = null;
+  private thumbCtx: CanvasRenderingContext2D | null = null;
 
   private rafId = 0;
   private visible = true;
@@ -671,7 +683,7 @@ export class CarShowroom {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(40, initW / Math.max(1, initH), 0.12, 1600);
 
-    // Sunlit coastal daylight rig
+    // Sunlit coastal daylight rig + dynamic automotive clearcoat studio sweep & wheel rim lights
     const spec = TOD_LIGHTING[this.timeOfDay];
     this.hemi = new THREE.HemisphereLight(spec.hemiSky, spec.hemiGround, spec.hemiIntensity);
     this.scene.add(this.hemi);
@@ -682,9 +694,22 @@ export class CarShowroom {
     this.scene.add(this.sun);
 
     // Subtle cool sky bounce fill from opposite bay side
-    this.bayFill = new THREE.DirectionalLight(spec.bayFillColor, spec.bayFillIntensity);
+    this.bayFill = new THREE.DirectionalLight(spec.bayFillColor, spec.bayFillIntensity * 1.15);
     this.bayFill.position.set(-18, 9, 14);
     this.scene.add(this.bayFill);
+
+    // Animated overhead architectural specular key light sweeping across hood, roof & fenders
+    this.sweepKeyLight = new THREE.SpotLight(0xfff5e4, 8.5, 18, 0.62, 0.78, 1.35);
+    this.sweepKeyLight.position.set(1.8, 4.6, -1.6);
+    this.sweepKeyLight.target.position.set(0, 0.65, 0);
+    this.scene.add(this.sweepKeyLight, this.sweepKeyLight.target);
+
+    // Crisp wheel-arch & sculpted flank accent lights (bring 3D forged spokes & brake calipers to life)
+    this.rimLightFront = new THREE.PointLight(0xdff2ff, 2.2, 7.5, 1.6);
+    this.rimLightFront.position.set(-2.6, 0.95, -2.1);
+    this.rimLightRear = new THREE.PointLight(0xffdfb0, 1.9, 7.5, 1.6);
+    this.rimLightRear.position.set(2.6, 1.05, 2.2);
+    this.scene.add(this.rimLightFront, this.rimLightRear);
 
     // Atmosphere & realistic outdoor HDR PMREM reflections
     this.rebuildAtmosphereAndEnv();
@@ -1477,6 +1502,9 @@ export class CarShowroom {
       this.carGroup = null;
     }
     const rig = buildCarMesh(car) as MaybeDisposableCarRig;
+    // Pose front forged wheels at subtle Concours d'Elegance angle (-9.5°) & ignite crisp DRL signature LEDs
+    rig.spinWheels(0, -0.165);
+    rig.setExhaustState(true, false, false, false, 0.8, false);
     this.carRig = rig;
     this.carGroup = rig.root;
     this.scene.add(this.carGroup);
@@ -1485,6 +1513,178 @@ export class CarShowroom {
       const spec = this.getPresetSpec('wheel');
       this.targetLookAt.copy(spec.target);
     }
+  }
+
+  public getCarThumbnailKey(car: CarBuild): string {
+    const bc = car.bodyConfig;
+    return [
+      car.chassis,
+      bc.paintColor,
+      bc.accentColor,
+      bc.finish,
+      bc.livery,
+      bc.spoiler,
+      bc.frontSplitter,
+      bc.diffuser,
+      bc.rimStyle,
+      bc.rimColor,
+      bc.rideHeight,
+      bc.bodyWidth
+    ].join('|');
+  }
+
+  public getCachedCarThumbnail(car: CarBuild): string | null {
+    return this.thumbCache.get(this.getCarThumbnailKey(car)) ?? null;
+  }
+
+  private ensureThumbStudio(): void {
+    if (this.thumbScene && this.thumbCamera && this.thumbTarget && this.thumbCanvas && this.thumbCtx && this.thumbPixels) {
+      this.thumbScene.environment = this.envTex;
+      return;
+    }
+    const W = 320;
+    const H = 184;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1019);
+    scene.environment = this.envTex;
+
+    const hemi = new THREE.HemisphereLight(0xdceeff, 0x161b26, 1.15);
+    scene.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xfff5e6, 3.35);
+    key.position.set(-5.5, 6.8, -5.2);
+    scene.add(key);
+
+    const fill = new THREE.DirectionalLight(0x7cc4ff, 1.55);
+    fill.position.set(6.2, 3.4, -2.5);
+    scene.add(fill);
+
+    const rim = new THREE.DirectionalLight(0xf6c478, 2.25);
+    rim.position.set(3.2, 4.2, 6.5);
+    scene.add(rim);
+
+    // Specular obsidian automotive studio floor disc + subtle champagne halo ring
+    const floorGeo = trackGeo(this.res, new THREE.CircleGeometry(7.5, 40));
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = trackMat(
+      this.res,
+      new THREE.MeshStandardMaterial({
+        color: 0x111722,
+        roughness: 0.26,
+        metalness: 0.42,
+        envMapIntensity: 1.15
+      })
+    );
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.position.y = -0.005;
+    scene.add(floor);
+
+    const ringGeo = trackGeo(this.res, new THREE.RingGeometry(2.42, 2.48, 48));
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = trackMat(
+      this.res,
+      new THREE.MeshBasicMaterial({
+        color: 0xe6b86a,
+        transparent: true,
+        opacity: 0.42
+      })
+    );
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.002;
+    scene.add(ring);
+
+    const cam = new THREE.PerspectiveCamera(30, W / H, 0.2, 45);
+    cam.position.set(-3.35, 1.28, -4.25);
+    cam.lookAt(0.06, 0.56, 0.04);
+
+    const rt = new THREE.WebGLRenderTarget(W, H, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: true
+    });
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    this.thumbScene = scene;
+    this.thumbCamera = cam;
+    this.thumbTarget = rt;
+    this.thumbPixels = new Uint8Array(W * H * 4);
+    this.thumbCanvas = canvas;
+    this.thumbCtx = ctx;
+  }
+
+  /**
+   * Renders a real 3D WebGL studio portrait of any CarBuild using the active WebGLRenderer
+   * (zero second WebGL context!) and caches the resulting WebP/PNG data URL.
+   */
+  public renderCarThumbnail(car: CarBuild): string {
+    const key = this.getCarThumbnailKey(car);
+    const cached = this.thumbCache.get(key);
+    if (cached) return cached;
+    if (this.disposed) return '';
+
+    this.ensureThumbStudio();
+    if (!this.thumbScene || !this.thumbCamera || !this.thumbTarget || !this.thumbCtx || !this.thumbCanvas || !this.thumbPixels) {
+      return '';
+    }
+
+    const W = this.thumbTarget.width;
+    const H = this.thumbTarget.height;
+    const rig = buildCarMesh(car, {
+      detailLevel: 'low',
+      fresnelEnabled: true,
+      contactAO: true
+    }) as MaybeDisposableCarRig;
+    rig.spinWheels(0, -0.22);
+    rig.setExhaustState(true, false, false, false, 1.0, false);
+    this.thumbScene.add(rig.root);
+
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevXr = this.renderer.xr.enabled;
+    const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+    try {
+      this.renderer.xr.enabled = false;
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.setRenderTarget(this.thumbTarget);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.thumbScene, this.thumbCamera);
+      this.renderer.readRenderTargetPixels(this.thumbTarget, 0, 0, W, H, this.thumbPixels);
+    } finally {
+      this.renderer.setRenderTarget(prevTarget);
+      this.renderer.xr.enabled = prevXr;
+      this.renderer.shadowMap.autoUpdate = prevShadowAuto;
+      this.thumbScene.remove(rig.root);
+      if (typeof rig.dispose === 'function') {
+        rig.dispose();
+      } else {
+        disposeObjectHierarchy(rig.root);
+      }
+    }
+
+    // Flip WebGL bottom-up rows into top-down 2D Canvas ImageData
+    const imgData = this.thumbCtx.createImageData(W, H);
+    const dst = imgData.data;
+    const src = this.thumbPixels;
+    const rowBytes = W * 4;
+    for (let y = 0; y < H; y++) {
+      const srcRow = (H - 1 - y) * rowBytes;
+      const dstRow = y * rowBytes;
+      dst.set(src.subarray(srcRow, srcRow + rowBytes), dstRow);
+    }
+    this.thumbCtx.putImageData(imgData, 0, 0);
+
+    let url = this.thumbCanvas.toDataURL('image/webp', 0.88);
+    if (!url.startsWith('data:image/webp')) {
+      url = this.thumbCanvas.toDataURL('image/png');
+    }
+    this.thumbCache.set(key, url);
+    return url;
   }
 
   public setVisible(visible: boolean): void {
@@ -1510,6 +1710,16 @@ export class CarShowroom {
 
     if (!this.dragging && this.autoOrbit) {
       this.targetAngle += dt * 0.14;
+    }
+
+    // Living studio clearcoat highlight sweep across the 3D sculpted bodywork
+    this.sweepKeyLight.position.set(
+      Math.sin(this.elapsed * 0.52) * 2.85,
+      4.55 + Math.sin(this.elapsed * 0.84) * 0.22,
+      Math.cos(this.elapsed * 0.37) * 2.45
+    );
+    if (this.carRig) {
+      this.carRig.setExhaustState(true, false, false, false, this.elapsed, false);
     }
 
     const lerpRate = 1 - Math.exp(-6.5 * dt);
@@ -1596,6 +1806,17 @@ export class CarShowroom {
       this.carRig = null;
       this.carGroup = null;
     }
+
+    if (this.thumbTarget) {
+      this.thumbTarget.dispose();
+      this.thumbTarget = null;
+    }
+    this.thumbScene = null;
+    this.thumbCamera = null;
+    this.thumbPixels = null;
+    this.thumbCanvas = null;
+    this.thumbCtx = null;
+    this.thumbCache.clear();
 
     if (this.atmosphere) {
       this.scene.remove(this.atmosphere.skyGroup);

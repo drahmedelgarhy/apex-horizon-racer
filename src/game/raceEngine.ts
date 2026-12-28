@@ -363,6 +363,10 @@ export class RaceEngine {
   private lastPhysOut: VehicleStepOutput | null = null;
   private rivalBumpCooldown = 0;
   private inTunnel = false;
+  private headlightL!: THREE.SpotLight;
+  private headlightR!: THREE.SpotLight;
+  private tailGlowLight!: THREE.PointLight;
+  private headlightLevel = 0.35;
 
   // Interpolation states (prev -> curr) for silky 60/120Hz motion
   private prevPose = { s: 38, d: 0, h: 0, yaw: 0 };
@@ -536,9 +540,26 @@ export class RaceEngine {
       contactAO: this.quality.contactAO,
       detailLevel: 'high'
     });
+    const hlTint = config.playerCar.bodyConfig.headlightTint;
+    const hlHex = hlTint === 'ice_blue' ? 0xd4f1ff : hlTint === 'warm_gt' ? 0xffefd2 : 0xf0f7ff;
+    this.headlightL = new THREE.SpotLight(hlHex, 10, 74, 0.44, 0.64, 1.4);
+    this.headlightL.position.set(-0.72, 0.68, -2.05);
+    this.headlightL.target.position.set(-0.88, -0.18, -34);
+    this.headlightR = new THREE.SpotLight(hlHex, 10, 74, 0.44, 0.64, 1.4);
+    this.headlightR.position.set(0.72, 0.68, -2.05);
+    this.headlightR.target.position.set(0.88, -0.18, -34);
+    this.tailGlowLight = new THREE.PointLight(0xff1828, 1.2, 7.5, 1.75);
+    this.tailGlowLight.position.set(0, 0.50, 2.28);
+    this.playerRig.root.add(
+      this.headlightL,
+      this.headlightL.target,
+      this.headlightR,
+      this.headlightR.target,
+      this.tailGlowLight
+    );
     this.scene.add(this.playerRig.root);
 
-    // Spawn online peers & AI rivals only in Race mode (never fake human labels; AI clearly badged)
+    // Spawn online peers & circuit rivals only in Race mode
     if (this.mode === 'race') {
       for (const peer of config.onlinePeers) {
         const carBuild =
@@ -562,12 +583,12 @@ export class RaceEngine {
       this.phase = 'racing';
       this.startAtMs = this.countdownStartedAtMs - 10;
       this.lastLightsLit = 6;
-      this.triggerWorldBanner('🌍 العالم الحر — اختبر رادار السرعة ومنطقة الانزلاق بحرية!', 4.0);
+      this.triggerWorldBanner('جولة العالم المفتوح — اختبر رادار السرعة ومنطقة الانزلاق بحرية', 4.0);
     } else {
       this.phase = 'countdown';
       this.startAtMs = config.startAtMs || this.countdownStartedAtMs + COUNTDOWN_TOTAL_MS;
       if (config.isOnline) {
-        this.triggerWorldBanner('⚖️ سباق أونلاين تنافسي: تم توحيد نمط المساعدة (SPORT · ABS/TCS/ESC) للعدالة', 4.0);
+        this.triggerWorldBanner('سباق تنافسي موحّد — نمط الاستجابة القياسي (SPORT · ABS / TCS / ESC)', 4.0);
       }
     }
     this.audio.unlock();
@@ -1166,10 +1187,11 @@ export class RaceEngine {
     this.scene.add(rig.root);
 
     const labelEl = document.createElement('div');
-    labelEl.className = `rival-tag ${isOnline ? 'online' : 'ai'}`;
-    labelEl.textContent = isOnline
-      ? `LIVE · ${name} (${tier}${pi})`
-      : `AI · ${name} · ${pSpec.labelAr} (${tier}${pi})`;
+    labelEl.className = `rival-tag ${isOnline ? 'online' : 'circuit'}`;
+    const safeName = name.replace(/[<>&"]/g, '');
+    labelEl.innerHTML = isOnline
+      ? `<span class="rtag-live">LIVE</span><span class="rtag-name">${safeName}</span><span class="rtag-pi">${tier}${pi}</span>`
+      : `<span class="rtag-pi">${tier}${pi}</span><span class="rtag-name">${safeName}</span>`;
     labelEl.style.display = 'none';
     this.labelsLayer.appendChild(labelEl);
 
@@ -1331,7 +1353,7 @@ export class RaceEngine {
 
   public setFeelProfile(profile: DrivingFeelProfileId, silent = false): DrivingFeelProfileId {
     if (this.config.isOnline) {
-      this.triggerWorldBanner('⚖️ نمط المساعدة موحّد على SPORT في السباقات التنافسية أونلاين', 2.4);
+      this.triggerWorldBanner('نمط الاستجابة موحّد على SPORT في السباقات التنافسية أونلاين', 2.4);
       return this.feelProfile;
     }
     this.feelProfile = profile;
@@ -1339,7 +1361,7 @@ export class RaceEngine {
     this.physics.setFeelProfile(profile);
     if (!silent) {
       const pDef = DRIVING_FEEL_PROFILES[profile];
-      this.triggerWorldBanner(`⚙️ نمط القيادة: ${pDef.nameAr} — ${pDef.descAr}`, 3.0);
+      this.triggerWorldBanner(`نمط القيادة: ${pDef.nameAr} — ${pDef.descAr}`, 3.0);
     }
     return this.feelProfile;
   }
@@ -1378,7 +1400,7 @@ export class RaceEngine {
     this.positionCarOnTrack(this.playerRig.root, this.lastPhysOut.s, 0, 0, 0, 0, 0);
     this.camInitialized = false;
     this.camHeadingInit = false;
-    this.triggerWorldBanner('↩ تم إرجاع السيارة لمنتصف الطريق فوراً!', 2.0);
+    this.triggerWorldBanner('تمت إعادة السيارة إلى منتصف المسار', 2.0);
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1400,13 +1422,13 @@ export class RaceEngine {
       }
       if (e.code === 'KeyT') {
         const on = this.toggleDebugTelemetry();
-        this.triggerWorldBanner(on ? '📊 تم إظهار لوحة Telemetry الهندسية الحية' : '📊 تم إخفاء لوحة Telemetry', 1.8);
+        this.triggerWorldBanner(on ? 'تم تفعيل شاشة القياسات الهندسية الحية' : 'تم إخفاء شاشة القياسات الهندسية', 1.8);
         return;
       }
       if (e.code === 'KeyL') {
         const next = !this.drivingLineMesh.isEnabled();
         this.drivingLineMesh.setEnabled(next);
-        this.triggerWorldBanner(next ? '🟢 تم تفعيل خط القيادة ومناطق الفرملة' : '⚪ تم إخفاء خط القيادة', 1.8);
+        this.triggerWorldBanner(next ? 'تم تفعيل مسار التسابق المثالي ونقاط الفرملة' : 'تم إخفاء مسار التسابق', 1.8);
         return;
       }
     }
@@ -1509,7 +1531,7 @@ export class RaceEngine {
           this.config.onWorldEvent?.({
             type: 'perfect_launch',
             value: 1,
-            titleAr: '🚀 انطلاقة مثالية! PERFECT LAUNCH'
+            titleAr: 'انطلاقة مثالية — PERFECT LAUNCH'
           });
         } else if (launchRes === 'wheelspin') {
           this.audio.playExhaustCrackle(1.0);
@@ -1605,8 +1627,8 @@ export class RaceEngine {
         this.driftZoneScore = 0;
         const lapMsg =
           computedLap === this.totalLaps
-            ? `🏁 اللفة الأخيرة (${computedLap} / ${this.totalLaps}) — انطلق بأقصى قوة!`
-            : `🔄 اللفة ${computedLap} / ${this.totalLaps} — رادار السرعة ومنطقة الانزلاق متجددة!`;
+            ? `اللفة الأخيرة (${computedLap} / ${this.totalLaps}) — انطلق بأقصى قوة`
+            : `اللفة ${computedLap} / ${this.totalLaps} — رادار السرعة ومنطقة الانزلاق متجددة`;
         this.triggerWorldBanner(lapMsg, 3.6);
         this.audio.playSkillChime();
       }
@@ -1681,8 +1703,8 @@ export class RaceEngine {
         this.lastSpeedTrapKmh = Math.max(this.lastSpeedTrapKmh, trapKmh);
         const passedTarget = trapKmh >= we.speedTrapTargetKmh;
         const msg = passedTarget
-          ? `📸 رادار السرعة: ${trapKmh} كم/س! (تجاوزت الهدف ${we.speedTrapTargetKmh} كم/س)`
-          : `📸 رادار السرعة: ${trapKmh} كم/س (الهدف ${we.speedTrapTargetKmh} كم/س)`;
+          ? `رادار السرعة: ${trapKmh} كم/س — تجاوزت الهدف (${we.speedTrapTargetKmh} كم/س)`
+          : `رادار السرعة: ${trapKmh} كم/س (الهدف ${we.speedTrapTargetKmh} كم/س)`;
         this.triggerWorldBanner(msg, 3.8);
         this.addSkill('SPEED TRAP', Math.round(trapKmh * 3.5), passedTarget ? 0.4 : 0.2);
         this.audio.playSkillChime();
@@ -1698,7 +1720,7 @@ export class RaceEngine {
         if (!this.driftZoneActive && out.s >= we.driftZoneStartS && out.s < we.driftZoneEndS) {
           this.driftZoneActive = true;
           this.driftZoneScore = 0;
-          this.triggerWorldBanner('🔥 دخلت منطقة الانزلاق! حافظ على زاوية دريفت نظيفة ومتوازنة', 2.4);
+          this.triggerWorldBanner('منطقة الانزلاق الاحترافي — حافظ على زاوية دريفت نظيفة ومتوازنة', 2.4);
         }
         if (this.driftZoneActive) {
           if (!onDirtRoad && out.driftQuality.active && out.impactIntensity < 0.08) {
@@ -1709,7 +1731,7 @@ export class RaceEngine {
             this.driftZoneDone = true;
             const finalDrift = Math.round(this.driftZoneScore);
             if (finalDrift > 120) {
-              const msg = `🏆 منطقة الانزلاق مكتملة: ${finalDrift.toLocaleString()} نقطة!`;
+              const msg = `منطقة الانزلاق مكتملة — ${finalDrift.toLocaleString()} نقطة`;
               this.triggerWorldBanner(msg, 3.8);
               this.addSkill('DRIFT ZONE', Math.min(2500, finalDrift), 0.4);
               this.audio.playSkillChime();
@@ -1796,7 +1818,7 @@ export class RaceEngine {
         this.config.onWorldEvent?.({
           type: 'clean_sector',
           value: 1,
-          titleAr: '✨ قطاع قيادة نظيفة +500',
+          titleAr: 'قطاع قيادة نظيفة +500',
           drivenKmDelta: 0.45
         });
       }
@@ -1812,7 +1834,7 @@ export class RaceEngine {
       }
     }
 
-    // Step Smart 4-Lane AI Rivals (multi-lap wrap, traffic overtaking, physical lateral/yaw state)
+    // Step Smart 4-Lane Circuit Rivals (multi-lap wrap, traffic overtaking, clean wheel-to-wheel spacing)
     const trackLen = this.track.totalLength;
     const FOUR_LANES = [-8.2, -2.75, 2.75, 8.2];
     for (let rIdx = 0; rIdx < this.rivals.length; rIdx++) {
@@ -1843,6 +1865,7 @@ export class RaceEngine {
           checkBlocker(this.rivals[j].s, this.rivals[j].d, this.rivals[j].speed);
         }
 
+        const longDeltaToPlayer = r.progressS - this.raceProgressS;
         if (r.laneTimer <= 0 || (blockedAhead && r.hitRecoveryTimer <= 0.05)) {
           r.laneTimer = (blockedAhead ? 0.85 : r.laneInterval) * (0.75 + Math.random() * 0.55);
           if (blockedAhead) {
@@ -1873,14 +1896,24 @@ export class RaceEngine {
               }
             }
             r.laneTarget = bestLane;
-          } else if (r.personality === 'defensive' && Math.abs(this.raceProgressS - r.progressS) < 35) {
+          } else if (r.personality === 'defensive' && longDeltaToPlayer > 11.5 && longDeltaToPlayer < 36) {
             r.laneTarget = THREE.MathUtils.clamp(out.d * 0.72, -maxLaneD, maxLaneD);
-          } else if (r.personality === 'aggressive' && Math.abs(this.raceProgressS - r.progressS) < 28) {
-            r.laneTarget = THREE.MathUtils.clamp(out.d + (out.d >= 0 ? -3.4 : 3.4), -maxLaneD, maxLaneD);
+          } else if (r.personality === 'aggressive' && Math.abs(longDeltaToPlayer) > 10.5 && Math.abs(longDeltaToPlayer) < 28) {
+            r.laneTarget = THREE.MathUtils.clamp(out.d + (out.d >= 0 ? -3.8 : 3.8), -maxLaneD, maxLaneD);
           } else {
             const pick = FOUR_LANES[Math.floor(Math.random() * FOUR_LANES.length)];
-            r.laneTarget = THREE.MathUtils.clamp(pick + (Math.random() - 0.5) * 1.6, -maxLaneD, maxLaneD);
+            r.laneTarget = THREE.MathUtils.clamp(pick + (Math.random() - 0.5) * 1.4, -maxLaneD, maxLaneD);
           }
+        }
+
+        // Prevent side-slamming into the player's door when racing side-by-side (|ds| < 11.5m)
+        if (Math.abs(longDeltaToPlayer) < 11.5 && Math.abs(r.laneTarget - out.d) < 3.25) {
+          const sideSign = r.d >= out.d ? 1 : -1;
+          let safeLane = out.d + sideSign * 3.65;
+          if (Math.abs(safeLane) > maxLaneD) {
+            safeLane = out.d - sideSign * 3.65;
+          }
+          r.laneTarget = THREE.MathUtils.clamp(safeLane, -maxLaneD, maxLaneD);
         }
 
         const gap = this.raceProgressS - r.progressS;
@@ -1897,7 +1930,7 @@ export class RaceEngine {
         r.latVel += (desiredLatVel - r.latVel) * (1 - Math.exp(-5.8 * fixedDt));
         r.d += r.latVel * fixedDt;
 
-        // Guardrail containment for AI rivals so bumped AI cars rebound off barriers realistically
+        // Guardrail containment for rivals so bumped cars rebound off barriers realistically
         const aiRailLimit = rsmp.width * 0.5 + (rsmp.shoulderWidth > 0 ? 2.1 : 0.45) - r.halfW;
         if (r.d > aiRailLimit) {
           r.d = aiRailLimit;
@@ -1957,7 +1990,7 @@ export class RaceEngine {
           this.driftZoneActive = false;
           this.driftZoneDone = false;
           this.driftZoneScore = 0;
-          this.triggerWorldBanner('🔄 لفة جديدة في العالم الحر — تحديات الرادار والانزلاق جاهزة!', 3.2);
+          this.triggerWorldBanner('لفة جديدة في العالم المفتوح — تحديات الرادار والانزلاق جاهزة', 3.2);
         }
       } else if (canDrive && out.s >= this.finishS - 20) {
         this.physics.reset(40, 0);
@@ -1969,7 +2002,7 @@ export class RaceEngine {
         this.driftZoneDone = false;
         this.driftZoneScore = 0;
         this.camInitialized = false;
-        this.triggerWorldBanner('🔄 جولة جديدة في العالم الحر — تحديات الرادار والانزلاق جاهزة!', 3.2);
+        this.triggerWorldBanner('جولة جديدة في العالم المفتوح — تحديات الرادار والانزلاق جاهزة', 3.2);
       }
     } else if (canDrive && this.raceProgressS >= this.finishS && !this.finishNotified) {
       this.finishNotified = true;
@@ -2653,6 +2686,25 @@ export class RaceEngine {
       const carWorld = this.playerRig.root.position;
       this.sun.position.copy(carWorld).addScaledVector(this.lighting.sunDir, 115);
       this.sun.target.position.copy(carWorld);
+
+      // Dynamic 3D forward headlight beam & rear brake-light asphalt reflection
+      const isNightOrTwilightTrack =
+        this.config.trackId === 'tokyo_neon_bay' || this.config.trackId === 'yas_grand_circuit';
+      const targetHlIntensity = this.inTunnel
+        ? 30.0
+        : this.timeOfDay === 'sunset' || isNightOrTwilightTrack
+        ? 22.0
+        : this.timeOfDay === 'sunrise'
+        ? 14.5
+        : 7.5;
+      this.headlightLevel += (targetHlIntensity - this.headlightLevel) * Math.min(1, rawDtSec * 5.5);
+      this.headlightL.intensity = this.headlightLevel;
+      this.headlightR.intensity = this.headlightLevel;
+      // Adaptive cornering headlights subtly pan toward steered front wheel angle!
+      const cornerBeamShift = THREE.MathUtils.clamp(-out.steerAngle * 14.0, -4.5, 4.5);
+      this.headlightL.target.position.x = -0.88 + cornerBeamShift;
+      this.headlightR.target.position.x = 0.88 + cornerBeamShift;
+      this.tailGlowLight.intensity = out.isBraking ? 5.2 : 1.35;
 
       // Update optional 3D Dynamic Driving Line & Live Debug Telemetry Overlay
       this.drivingLineMesh.update(this.track, visS, out.speedMs);

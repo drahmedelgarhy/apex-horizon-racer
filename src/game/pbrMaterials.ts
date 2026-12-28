@@ -2408,19 +2408,19 @@ export function getTimeOfDayLighting(
       tod: 'sunrise',
       sunDir: new THREE.Vector3(0.58, 0.24, -0.78).normalize(),
       sunColor: 0xffcfa0,
-      sunIntensity: 2.15,
+      sunIntensity: 2.55,
       hemiSkyColor: 0xcbd8f4,
       hemiGroundColor: mixHex(trackDef.terrainColor, 0x7c5a52, 0.35),
-      hemiIntensity: 0.90,
-      skyTop: 0x2e5a9e,
-      skyHorizon: 0xf6c9a8,
-      fogColor: 0xd8c3ba,
-      fogDensityScale: 1.12,
-      cloudTintTop: 0xffdfd0,
+      hemiIntensity: 0.88,
+      skyTop: 0x2a569c,
+      skyHorizon: 0xf8c7a4,
+      fogColor: 0xdac4ba,
+      fogDensityScale: 0.92,
+      cloudTintTop: 0xffe2d2,
       cloudTintBottom: 0x6b6a8c,
-      cloudDensity: 0.62,
+      cloudDensity: 0.60,
       waterTint: mixHex(trackDef.waterColor, 0x3b6e8c, 0.38),
-      exposure: 1.04
+      exposure: 1.07
     };
   }
 
@@ -2429,39 +2429,39 @@ export function getTimeOfDayLighting(
       tod: 'sunset',
       sunDir: new THREE.Vector3(-0.64, 0.20, -0.74).normalize(),
       sunColor: 0xffa558,
-      sunIntensity: 2.25,
+      sunIntensity: 2.70,
       hemiSkyColor: 0x7c90c2,
       hemiGroundColor: mixHex(trackDef.terrainColor, 0x6b3e2a, 0.45),
-      hemiIntensity: 0.84,
-      skyTop: 0x1e3a78,
-      skyHorizon: 0xf29f67,
-      fogColor: 0xd4a183,
-      fogDensityScale: 1.18,
-      cloudTintTop: 0xffc288,
+      hemiIntensity: 0.82,
+      skyTop: 0x1b3674,
+      skyHorizon: 0xf59d63,
+      fogColor: 0xd4a080,
+      fogDensityScale: 0.96,
+      cloudTintTop: 0xffc48a,
       cloudTintBottom: 0x494468,
-      cloudDensity: 0.68,
+      cloudDensity: 0.65,
       waterTint: mixHex(trackDef.waterColor, 0x224a6e, 0.42),
-      exposure: 1.05
+      exposure: 1.08
     };
   }
 
   return {
     tod: 'day',
     sunDir: new THREE.Vector3(0.48, 0.44, -0.76).normalize(),
-    sunColor: 0xfff1d8,
-    sunIntensity: 3.55,
+    sunColor: 0xfff2dc,
+    sunIntensity: 3.75,
     hemiSkyColor: 0xc6e2ff,
     hemiGroundColor: mixHex(trackDef.terrainColor, 0x6f5a40, 0.28),
     hemiIntensity: 0.78,
-    skyTop: 0x1e66b8,
+    skyTop: 0x1b62b5,
     skyHorizon: mixHex(trackDef.skyHorizon, 0xcbe4fa, 0.55),
     fogColor: mixHex(trackDef.fogColor, 0xb6d4ee, 0.50),
-    fogDensityScale: 0.72,
+    fogDensityScale: 0.62,
     cloudTintTop: 0xfffaf2,
     cloudTintBottom: 0x667f9e,
-    cloudDensity: 0.50,
+    cloudDensity: 0.48,
     waterTint: trackDef.waterColor,
-    exposure: 1.04
+    exposure: 1.06
   };
 }
 

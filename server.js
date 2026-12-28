@@ -898,7 +898,7 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
         type: 'race_reward',
         delta: creditsEarned,
         balanceAfter: nextCredits,
-        reason: `Race P${position} on ${session.trackId} (${session.isOnline ? 'Online' : 'AI'})`,
+        reason: `Race P${position} on ${session.trackId} (${session.isOnline ? 'Online' : 'Grand Prix'})`,
         refId: resRef.id
       });
 

@@ -1248,24 +1248,27 @@ export class VehiclePhysics {
     betaRad: number,
     handbrakeAmount: number
   ): number {
-    const rackScale = clamp(13.5 / this.profile.steeringRatio, 0.86, 1.12);
+    const rackScale = clamp(13.5 / this.profile.steeringRatio, 0.88, 1.14);
     const lowSpeedLockRad = this.profile.maxSteerDeg * DEG2RAD * rackScale;
 
-    // Physics-grounded Lateral-G + optimal front slip envelope:
-    // Bounded by each vehicle's actual tire mu + aerodynamic downforce at current speed so holding Left/Right
-    // carves corners at 100% peak tire grip without over-saturating into accidental high-speed spinouts.
-    const aeroDownforceAccel = (this.downforceCoeff * speedMs * speedMs) / Math.max(400, this.massKg);
+    // Physics-grounded Lateral-G + Pacejka optimal front slip envelope:
+    // Matched to each vehicle's tire mu + Venturi ground-effect downforce so Left/Right steering
+    // engages ~90% peak front lateral force immediately across all speeds (0–400 km/h) without spinout snap.
+    const aeroDownforceAccel =
+      ((this.downforceCoeff * 2.15 + this.massKg * 0.0014) * speedMs * speedMs) /
+      Math.max(400, this.massKg);
     const ayGripPhys =
       (this.baseTireMu * WEIGHT_GRAVITY + aeroDownforceAccel) *
       this.feelConfig.speedSteerAuthority *
-      1.26;
-    const ayCap = clamp(ayGripPhys, 16.5, 34.0);
-    const highSpeedTaper = 1.0 - 0.14 * smoothstep(46, 86, speedMs);
-    const alphaOpt = 0.056 * this.feelConfig.speedSteerAuthority * highSpeedTaper;
-    const highSpeedRackScale = 1.0 + (rackScale - 1.0) * 0.30;
-    const envRad =
-      (Math.atan((ayCap * this.wheelbase) / (speedMs * speedMs + 16.0)) + alphaOpt) *
+      1.34;
+    const ayCap = clamp(ayGripPhys, 18.0, 56.0);
+    const highSpeedTaper = 1.0 - 0.10 * smoothstep(55, 102, speedMs);
+    const alphaOpt = 0.094 * this.feelConfig.speedSteerAuthority * highSpeedTaper;
+    const highSpeedRackScale = 1.0 + (rackScale - 1.0) * 0.45;
+    const envRadRaw =
+      (Math.atan((ayCap * this.wheelbase) / (speedMs * speedMs + 14.0)) + alphaOpt) *
       highSpeedRackScale;
+    const envRad = Math.max(envRadRaw, 6.2 * DEG2RAD * highSpeedRackScale);
 
     const baseMaxRad = Math.min(lowSpeedLockRad, envRad);
 
@@ -1571,7 +1574,7 @@ export class VehiclePhysics {
     const frontCornerMass = this.massKg * this.frontWeightFrac * 0.5;
     const rearCornerMass = this.massKg * (1 - this.frontWeightFrac) * 0.5;
     const minWheelFz = staticWeight * 0.04;
-    const maxWheelFz = staticWeight * 1.75;
+    const maxWheelFz = staticWeight * 2.85;
     const groundedFrac = groundedWheelCount * 0.25;
 
     const isPerfectLaunch = this.launchStatus === 'perfect' && this.launchTimer > 0;
@@ -1668,13 +1671,13 @@ export class VehiclePhysics {
         (Math.sign(steerInput) === Math.sign(this.smoothSteer) &&
           Math.abs(steerInput) < Math.abs(this.smoothSteer));
       const baseHz = isReturningToCenter
-        ? feel.steerReturnHz * (isZeroSteer ? 1.28 : isReversingSteerDir ? 1.18 : 1.06)
+        ? feel.steerReturnHz * (isZeroSteer ? 1.28 : isReversingSteerDir ? 1.20 : 1.08)
         : feel.steerRiseHz;
       const steerHz = baseHz * this.steerResponseFactor;
       const expAlpha = 1 - Math.exp(-steerHz * subDt);
       const nextSteerExp = this.smoothSteer + (steerInput - this.smoothSteer) * expAlpha;
-      // Responsive hydraulic/electric power-steering rack slew cap (prevents step-shock without sluggish lag)
-      const maxRackSlew = (0.95 * steerHz + 5.2) * subDt;
+      // Direct electric/hydraulic power-steering rack slew ceiling (zero sluggish lag, zero step-shock)
+      const maxRackSlew = (1.60 * steerHz + 9.5) * subDt;
       this.smoothSteer = moveToward(this.smoothSteer, nextSteerExp, maxRackSlew);
       if (isZeroSteer && Math.abs(this.smoothSteer) < 0.004) {
         this.smoothSteer = 0;
@@ -1700,24 +1703,31 @@ export class VehiclePhysics {
         this.steerReleaseSettleTimer = Math.max(0, this.steerReleaseSettleTimer - subDt);
       }
 
-      // Physical pneumatic + mechanical caster self-aligning effect during slides,
-      // plus brief 1.0s driver wrist lane-leveling when releasing digital steering buttons (respects steerAssist & feelProfile)
+      // Physical pneumatic + mechanical caster self-aligning effect ONLY during oversteer recovery
+      // (releasing wheel or actively counter-steering — NEVER opposes active player turn-in!),
+      // plus brief 1.0s driver wrist lane-leveling when releasing digital steering buttons.
       let casterOffsetRad = 0;
       let laneLevelOffsetRad = 0;
       const betaSubDeg = Math.abs(betaSub) * RAD2DEG;
+      const isCounterOrNeutral = isZeroSteer || steerInput * betaSub > 0.02;
       if (
         !this.isAirborne &&
         !isDonutCommand &&
+        isCounterOrNeutral &&
         this.vx > 3.5 &&
-        betaSubDeg > 4.0 &&
+        betaSubDeg > 9.5 &&
         this.handbrakeLerp < 0.5
       ) {
         const betaFront = Math.atan2(this.vy + this.lf * this.yawRate, Math.max(2.5, vxAbs));
         const trailFactor = clamp(this.profile.casterTrailM / 0.044, 0.75, 1.25);
         const assistGain = (this.steerAssistEnabled ? feel.casterCounterAssist : 0.04) * trailFactor;
-        const slideBlend = smoothstep(4.0, 18.0, betaSubDeg);
-        casterOffsetRad =
-          assistGain * slideBlend * clamp(betaFront - driverWheelRad, -0.26, 0.26);
+        const slideBlend = smoothstep(9.5, 24.0, betaSubDeg);
+        const casterCap = maxWheelRad * 0.45;
+        casterOffsetRad = clamp(
+          assistGain * slideBlend * (betaFront - driverWheelRad),
+          -casterCap,
+          casterCap
+        );
       }
       if (
         this.steerAssistEnabled &&
@@ -1914,17 +1924,18 @@ export class VehiclePhysics {
             this.wSpinning[i] = 0;
           }
         } else {
-          // 2) Dynamic 4-wheel normal loads: static + aero downforce + longitudinal pitch + anti-roll lateral transfer
+          // 2) Dynamic 4-wheel normal loads: static + Venturi ground-effect downforce + pitch + anti-roll lateral transfer
           const downforceN =
-            this.downforceCoeff * vxAbs * vxAbs + (frame.isLoop ? this.massKg * 18 : 0);
+            (this.downforceCoeff * 2.15 + this.massKg * 0.0014) * vxAbs * vxAbs +
+            (frame.isLoop ? this.massKg * 18 : 0);
           const fzFrontBase =
             staticWeight * this.frontWeightFrac + downforceN * this.aeroFrontBias;
           const fzRearBase =
             staticWeight * (1 - this.frontWeightFrac) + downforceN * (1 - this.aeroFrontBias);
 
           const dFzLong = (this.massKg * this.longAccelSmoothed * this.cgHeightM) / this.wheelbase;
-          const fzFrontAxle = clamp(fzFrontBase - dFzLong, staticWeight * 0.12, staticWeight * 1.95);
-          const fzRearAxle = clamp(fzRearBase + dFzLong, staticWeight * 0.12, staticWeight * 1.95);
+          const fzFrontAxle = clamp(fzFrontBase - dFzLong, staticWeight * 0.12, staticWeight * 3.10);
+          const fzRearAxle = clamp(fzRearBase + dFzLong, staticWeight * 0.12, staticWeight * 3.10);
 
           // Turning right (latAccelSmoothed > 0) shifts load onto LEFT (outer) tires [0=FL, 2=RL]
           const dFzLat = (this.massKg * this.latAccelSmoothed * this.cgHeightM) / this.trackWidth;
@@ -1934,12 +1945,12 @@ export class VehiclePhysics {
           this.wFz[3] = clamp(fzRearAxle * 0.5 - dFzLat * this.antiRollRearBias, minWheelFz, maxWheelFz);
 
           // 3) Desired physical bicycle yaw rate & physics-grounded single-wheel outer-front ESC
-          const vChar = 45.0;
-          const understeerDenom = 1.0 + ((vxAbs * vxAbs) / (vChar * vChar)) * 0.15;
+          const vChar = 72.0;
+          const understeerDenom = 1.0 + ((vxAbs * vxAbs) / (vChar * vChar)) * 0.08;
           const rKin = (this.vx * tanD) / (this.wheelbase * understeerDenom);
           const aeroLatG = downforceN / Math.max(1, this.massKg);
           const rMax =
-            ((this.baseTireMu * centerSpec.grip * WEIGHT_GRAVITY + aeroLatG * centerSpec.grip) * 1.06) /
+            ((this.baseTireMu * centerSpec.grip * WEIGHT_GRAVITY + aeroLatG * centerSpec.grip) * 1.15) /
             Math.max(4.0, vxAbs);
           const rDes = clamp(rKin, -rMax, rMax);
 
@@ -2380,8 +2391,13 @@ export class VehiclePhysics {
               speedSign;
           }
 
+          // Banked highway superelevation gravity projection (0 on straights, up to ~7.5° camber on tight curves)
+          const bankSin = clamp(curCurvature * 22.0, -0.13, 0.13);
+          const bankLateralN =
+            this.massKg * WEIGHT_GRAVITY * bankSin * Math.cos(this.psi) * groundedFrac;
+
           let netFx = sumFxChassis + extraPropulsionN - aeroDragN - rollingResN - coastChassisDragN;
-          let netFy = sumFyChassis;
+          let netFy = sumFyChassis + bankLateralN;
 
           // Keep instant reverse escape responsive on off-road shoulders
           if (this.gear === -1 && this.pedalBrake > 0.2 && this.vx > -14) {
@@ -2522,8 +2538,8 @@ export class VehiclePhysics {
           }
 
           // Pure tire/aero accelerations (without Coriolis) drive physical chassis load transfer
-          lastLongAccel = clamp(netFx / this.massKg, -26, 26);
-          lastLatAccel = clamp(netFy / this.massKg, -34, 34);
+          lastLongAccel = clamp(netFx / this.massKg, -28, 28);
+          lastLatAccel = clamp(netFy / this.massKg, -52, 52);
           lastBrakeForceTotalUsed = stepBrakeUsed;
 
           const accelFiltAlpha = 1 - Math.exp(-15.0 * subDt);

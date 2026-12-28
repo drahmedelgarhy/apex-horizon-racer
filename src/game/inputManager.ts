@@ -90,17 +90,25 @@ export class UnifiedInputManager {
   private mobileSteerMode: MobileSteerMode = 'buttons';
 
   constructor() {
-    window.addEventListener('blur', this.onBlur);
-    window.addEventListener('pagehide', this.onBlur);
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
-    window.addEventListener('deviceorientation', this.onDeviceOrientation, { passive: true });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', this.onBlur);
+      window.addEventListener('pagehide', this.onBlur);
+      window.addEventListener('deviceorientation', this.onDeviceOrientation, { passive: true });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
   }
 
   public dispose(): void {
-    window.removeEventListener('blur', this.onBlur);
-    window.removeEventListener('pagehide', this.onBlur);
-    document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    window.removeEventListener('deviceorientation', this.onDeviceOrientation);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('blur', this.onBlur);
+      window.removeEventListener('pagehide', this.onBlur);
+      window.removeEventListener('deviceorientation', this.onDeviceOrientation);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
     this.onBlur();
   }
 
@@ -240,7 +248,10 @@ export class UnifiedInputManager {
     if (this.touchButtons.nitro) nitro = true;
     if (this.touchButtons.drift) handbrake = true;
 
-    const isCoarseTouch = window.matchMedia('(pointer: coarse)').matches;
+    const isCoarseTouch =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : false;
     if (autoTouchThrottle && isCoarseTouch && rawBrake === 0 && !this.touchButtons.gas) {
       // Optional mobile comfort auto-gas only when no dedicated gas pedal is held & brake is off
       // (Dedicated GAS pedal is also provided on HUD so mobile players have full throttle control!)
@@ -275,13 +286,13 @@ export class UnifiedInputManager {
         } else {
           this.digitalSteerHoldSec = Math.min(0.4, this.digitalSteerHoldSec + safeDt);
         }
-        const holdEnv = 0.46 + 0.54 * clamp(this.digitalSteerHoldSec / 0.26, 0, 1);
+        const holdEnv = 0.86 + 0.14 * clamp(this.digitalSteerHoldSec / 0.08, 0, 1);
         rawSteer = clamp(btnDir * holdEnv * this.steerSensitivity, -1, 1);
       }
       source = 'touch_buttons';
     } else if (rawSteer !== 0) {
-      // Smooth analog-like progressive hold on keyboard A/D & Left/Right arrows:
-      // micro-taps glide gently across lanes while holding delivers full cornering lock!
+      // Immediate yet smooth analog-grade response on keyboard A/D & Left/Right arrows:
+      // VehiclePhysics rack filter handles physical smoothing without double-delay lag!
       const kbSign = Math.sign(rawSteer);
       if (kbSign !== this.digitalSteerSign) {
         this.digitalSteerSign = kbSign;
@@ -289,8 +300,8 @@ export class UnifiedInputManager {
       } else {
         this.digitalSteerHoldSec = Math.min(0.4, this.digitalSteerHoldSec + safeDt);
       }
-      const holdEnv = 0.46 + 0.54 * clamp(this.digitalSteerHoldSec / 0.26, 0, 1);
-      rawSteer = clamp(rawSteer * holdEnv * clamp(this.steerSensitivity, 0.72, 1.25), -1, 1);
+      const holdEnv = 0.86 + 0.14 * clamp(this.digitalSteerHoldSec / 0.08, 0, 1);
+      rawSteer = clamp(rawSteer * holdEnv * clamp(this.steerSensitivity, 0.78, 1.30), -1, 1);
     } else {
       this.digitalSteerHoldSec = 0;
       this.digitalSteerSign = 0;
@@ -314,7 +325,10 @@ export class UnifiedInputManager {
       padShiftUpNow = Boolean(sp.shiftUp);
       padShiftDownNow = Boolean(sp.shiftDown);
     } else {
-      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pads =
+        typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function'
+          ? navigator.getGamepads()
+          : [];
       const gp = pads.find((p) => p && p.connected);
       if (gp) {
         const ax0 = gp.axes[0] ?? 0;

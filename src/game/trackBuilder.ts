@@ -675,7 +675,7 @@ function applyRealWebPAsphaltShader(
   const prevKey = mat.customProgramCacheKey.bind(mat);
 
   mat.customProgramCacheKey = () =>
-    `${prevKey()}|apexRealAsph_${variant}_${dividerStyle}_${roadTileX.toFixed(2)}`;
+    `${prevKey()}|apexRealAsphV10_${variant}_${dividerStyle}_${roadTileX.toFixed(2)}`;
   mat.onBeforeCompile = (shader, renderer) => {
     prevCompile(shader, renderer);
     shader.vertexShader = shader.vertexShader
@@ -720,86 +720,102 @@ function applyRealWebPAsphaltShader(
         float _macroA = apexVNoise(vApexRoadWP.xz * 0.042);
         float _macroB = apexVNoise(vApexRoadWP.xz * 0.19 + 7.3);
         float _camDistR = length(vViewPosition);
-        float _microFade = 1.0 - smoothstep(10.0, 48.0, _camDistR);
-        float _grit = (apexVNoise(vApexRoadWP.xz * 7.5) - 0.5) * 0.024 * _microFade;
+        float _microFade = 1.0 - smoothstep(10.0, 52.0, _camDistR);
+        float _grit = (apexVNoise(vApexRoadWP.xz * 8.2) - 0.5) * 0.030 * _microFade;
 
-        // Subtle macro asphalt weathering (prevents repeating tile grid at any altitude)
-        diffuseColor.rgb *= (0.85 + _macroA * 0.20 + (_macroB - 0.5) * 0.09);
+        // Macro asphalt aggregate weathering (zero repeating tile grid at any altitude)
+        diffuseColor.rgb *= (0.83 + _macroA * 0.22 + (_macroB - 0.5) * 0.10);
         diffuseColor.rgb += vec3(_grit);
 
-        // Rich darker rubber-worn tire tracks centered in all 4 spacious racing lanes
+        // Rich darker rubber-worn racing lines centered in all 4 spacious highway lanes
         float _sway = sin(_rs * 0.032) * 0.008;
-        float _w1 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.158 + _sway)));
-        float _w2 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.386 + _sway)));
-        float _w3 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.614 + _sway)));
-        float _w4 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.842 + _sway)));
-        float _wear = max(max(_w1, _w2), max(_w3, _w4)) * (0.68 + 0.32 * _macroA);
-        diffuseColor.rgb *= (1.0 - _wear * 0.22);
+        float _w1 = 1.0 - smoothstep(0.012, 0.064, abs(_ru - (0.158 + _sway)));
+        float _w2 = 1.0 - smoothstep(0.012, 0.064, abs(_ru - (0.386 + _sway)));
+        float _w3 = 1.0 - smoothstep(0.012, 0.064, abs(_ru - (0.614 + _sway)));
+        float _w4 = 1.0 - smoothstep(0.012, 0.064, abs(_ru - (0.842 + _sway)));
+        float _wear = max(max(_w1, _w2), max(_w3, _w4)) * (0.70 + 0.30 * _macroA);
+        diffuseColor.rgb *= (1.0 - _wear * 0.25);
 
-        // Faint tar-sealed longitudinal & transverse asphalt micro-cracks (distance-faded)
-        float _crackFade = 1.0 - smoothstep(18.0, 76.0, _camDistR);
+        // Tar-sealed longitudinal & transverse asphalt micro-cracks (distance-faded)
+        float _crackFade = 1.0 - smoothstep(18.0, 82.0, _camDistR);
         float _crackL = apexVNoise(vec2(_ru * 6.5 + 1.3, _rs * 0.042));
         float _crackT = apexVNoise(vec2(_ru * 2.4 - 3.7, _rs * 0.14));
         float _cMaskL = (1.0 - smoothstep(0.0, 0.022, abs(_crackL - 0.5))) * step(0.54, _macroB);
         float _cMaskT = (1.0 - smoothstep(0.0, 0.018, abs(_crackT - 0.5))) * step(0.62, _macroA);
         float _tarCrack = max(_cMaskL, _cMaskT * 0.85) * _crackFade;
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.48, _tarCrack * 0.55);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.44, _tarCrack * 0.60);
 
-        // Subtle sunlit quartz/aggregate micro-sparkle flecks
-        float _spFade = 1.0 - smoothstep(8.0, 44.0, _camDistR);
-        float _sparkle = smoothstep(0.956, 0.992, apexHash21(floor(vApexRoadWP.xz * 26.0))) * _spFade;
-        diffuseColor.rgb += vec3(0.085, 0.082, 0.076) * _sparkle;
+        // Sunlit/headlight-lit quartz & granite aggregate micro-sparkle flecks
+        float _spFade = 1.0 - smoothstep(8.0, 48.0, _camDistR);
+        float _sparkle = smoothstep(0.952, 0.991, apexHash21(floor(vApexRoadWP.xz * 28.0))) * _spFade;
+        diffuseColor.rgb += vec3(0.105, 0.100, 0.092) * _sparkle;
 
-        float _paintWear = 0.88 + 0.12 * _macroB;
-        float _aaU = max(fwidth(_ru), 0.0020);
+        float _paintWear = 0.90 + 0.10 * _macroB;
+        float _aaU = max(fwidth(_ru), 0.0018);
         float _subDash = step(0.14, fract(_rs / 14.0)) * (1.0 - step(0.54, fract(_rs / 14.0)));
         float _subDist = min(abs(_ru - 0.272), abs(_ru - 0.728));
-        float _subMask = (1.0 - smoothstep(0.0048, 0.0048 + _aaU, _subDist)) * _subDash * _paintWear;
+        float _subMask = (1.0 - smoothstep(0.0050, 0.0050 + _aaU, _subDist)) * _subDash * _paintWear;
+        float _paintAny = _subMask;
+
+        // Recessed cast-aluminum Cat's-Eye LED road stud housings along lanes, center & shoulders
+        float _studFade = 1.0 - smoothstep(16.0, 175.0, _camDistR);
+        float _laneStudS = abs(fract(_rs / 14.0) - 0.77) * 14.0;
+        float _medStudS = abs(fract(_rs / 12.0) - 0.78) * 12.0;
+        float _edgeStudS = abs(fract(_rs / 16.0) - 0.50) * 16.0;
+        float _laneStudHousing = (1.0 - smoothstep(0.0055, 0.0095 + _aaU, _subDist)) * (1.0 - smoothstep(0.10, 0.22, _laneStudS)) * _studFade;
+        float _medStudHousing = (1.0 - smoothstep(0.0055, 0.0095 + _aaU, abs(_ru - 0.5))) * (1.0 - smoothstep(0.10, 0.22, _medStudS)) * _studFade;
+        float _edgeDistAll = min(abs(_ru - 0.045), abs(_ru - 0.955));
+        float _edgeStudHousing = (1.0 - smoothstep(0.0055, 0.0095 + _aaU, _edgeDistAll)) * (1.0 - smoothstep(0.10, 0.22, _edgeStudS)) * _studFade;
+        float _anyHousing = clamp(_laneStudHousing + _medStudHousing + _edgeStudHousing, 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.22, 0.26), _anyHousing * 0.85);
 
         ${isWet ? `
         float _pNoise = apexVNoise(vApexRoadWP.xz * 0.16 + 2.1) * 0.65 + apexVNoise(vApexRoadWP.xz * 0.42 - 4.7) * 0.35;
-        float _damp = smoothstep(0.28, 0.48, _pNoise);
-        float _puddle = smoothstep(0.49, 0.62, _pNoise);
-        diffuseColor.rgb *= mix(0.68, 0.38, _puddle * 0.8 + _damp * 0.2);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.80, 0.86), _subMask * 0.55);
+        float _damp = smoothstep(0.26, 0.48, _pNoise);
+        float _puddle = smoothstep(0.48, 0.62, _pNoise);
+        diffuseColor.rgb *= mix(0.66, 0.34, _puddle * 0.82 + _damp * 0.18);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.84, 0.90), _subMask * 0.62);
         ` : isSkyway ? `
         // Lighter sunlit polymer/concrete skyway deck + transverse steel expansion joints
-        diffuseColor.rgb = diffuseColor.rgb * 1.32 + vec3(0.028, 0.034, 0.044);
+        diffuseColor.rgb = diffuseColor.rgb * 1.30 + vec3(0.026, 0.032, 0.042);
         float _jDist = abs(fract(_rs / 12.0 + 0.5) - 0.5) * 12.0;
         float _joint = 1.0 - smoothstep(0.03, 0.12, _jDist);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.05, 0.062), _joint * 0.78);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.042, 0.048, 0.060), _joint * 0.82);
 
         float _eDist = min(abs(_ru - 0.045), abs(_ru - 0.955));
-        float _eMask = (1.0 - smoothstep(0.0068, 0.0068 + _aaU, _eDist)) * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.92), _eMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.90, 0.94), _subMask * 0.88);
+        float _eMask = (1.0 - smoothstep(0.0070, 0.0070 + _aaU, _eDist)) * _paintWear;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.96), _eMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.96), _subMask * 0.92);
 
         float _dash = step(0.18, fract(_rs / 12.0)) * (1.0 - step(0.66, fract(_rs / 12.0)));
-        float _cMask = (1.0 - smoothstep(0.0056, 0.0056 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.72, 0.18), _cMask);
+        float _cMask = (1.0 - smoothstep(0.0058, 0.0058 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.74, 0.18), _cMask);
+        _paintAny = max(_paintAny, max(_eMask, _cMask));
         ` : `
-        // Subtle rumble shoulder indentations outside solid white edge lines
+        // Crisp rumble shoulder indentations outside solid white edge lines
         float _rDist = min(abs(_ru - 0.022), abs(_ru - 0.978));
         float _rGroove = step(0.0, sin(_rs * 7.8)) * (1.0 - smoothstep(0.007, 0.013, _rDist));
-        diffuseColor.rgb *= (1.0 - _rGroove * 0.22);
+        diffuseColor.rgb *= (1.0 - _rGroove * 0.25);
 
-        // Crisp solid white shoulder edge stripes + 4-lane dashed white sub-lane dividers
+        // Crisp high-contrast thermoplastic white shoulder edge stripes + 4-lane dashed dividers
         float _eDist = min(abs(_ru - 0.045), abs(_ru - 0.955));
-        float _eMask = (1.0 - smoothstep(0.0068, 0.0068 + _aaU, _eDist)) * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.90), _eMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.90, 0.93), _subMask * 0.92);
+        float _eMask = (1.0 - smoothstep(0.0070, 0.0070 + _aaU, _eDist)) * _paintWear;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.95), _eMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.91, 0.93, 0.96), _subMask * 0.94);
 
         // Center divider lines (double yellow or dashed amber)
         ${isDoubleYellow ? `
         float _dMask = max(
-          1.0 - smoothstep(0.0044, 0.0044 + _aaU, abs(_ru - 0.489)),
-          1.0 - smoothstep(0.0044, 0.0044 + _aaU, abs(_ru - 0.511))
+          1.0 - smoothstep(0.0046, 0.0046 + _aaU, abs(_ru - 0.489)),
+          1.0 - smoothstep(0.0046, 0.0046 + _aaU, abs(_ru - 0.511))
         ) * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.58, 0.06), _dMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.63, 0.07), _dMask);
+        _paintAny = max(_paintAny, max(_eMask, _dMask));
         ` : `
         float _dash = step(0.10, fract(_rs / 12.0)) * (1.0 - step(0.56, fract(_rs / 12.0)));
-        float _cMask = (1.0 - smoothstep(0.0056, 0.0056 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.62, 0.08), _cMask);
+        float _cMask = (1.0 - smoothstep(0.0058, 0.0058 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.66, 0.09), _cMask);
+        _paintAny = max(_paintAny, max(_eMask, _cMask));
         `}
         `}`
       )
@@ -809,12 +825,34 @@ function applyRealWebPAsphaltShader(
         float _macR = apexVNoise(vApexRoadWP.xz * 0.065 + 19.1);
         ${isWet ? `
         float _pNoiseR = apexVNoise(vApexRoadWP.xz * 0.16 + 2.1) * 0.65 + apexVNoise(vApexRoadWP.xz * 0.42 - 4.7) * 0.35;
-        float _pudR = smoothstep(0.46, 0.62, _pNoiseR);
-        roughnessFactor = clamp(mix(0.32 + (_macR - 0.5) * 0.14, 0.06, _pudR), 0.05, 0.55);
+        float _pudR = smoothstep(0.45, 0.62, _pNoiseR);
+        roughnessFactor = clamp(mix(0.28 + (_macR - 0.5) * 0.12, 0.045, _pudR), 0.04, 0.50);
         ` : `
-        float _wearR = _wear * 0.11 + _tarCrack * 0.14 + _sparkle * 0.24;
-        roughnessFactor = clamp(roughnessFactor + (_macR - 0.5) * 0.12 - 0.08 - _wearR, 0.56, 0.88);
+        float _wearR = _wear * 0.18 + _tarCrack * 0.22 + _sparkle * 0.26 + _paintAny * 0.20;
+        roughnessFactor = clamp(roughnessFactor + (_macR - 0.5) * 0.12 - 0.09 - _wearR, 0.36, 0.88);
         `}`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          // Self-luminous recessed Cat's-Eye LED road reflectors (xenon-white lanes, amber center, ruby outer edge)
+          float _studGlowFade = 1.0 - smoothstep(14.0, 165.0, length(vViewPosition));
+          float _aaStud = max(fwidth(vApexRoadUV.x), 0.0014);
+          float _subDistE = min(abs(vApexRoadUV.x - 0.272), abs(vApexRoadUV.x - 0.728));
+          float _edgeDistE = min(abs(vApexRoadUV.x - 0.045), abs(vApexRoadUV.x - 0.955));
+          float _laneLed = (1.0 - smoothstep(0.0024, 0.0046 + _aaStud, _subDistE)) *
+                           (1.0 - smoothstep(0.05, 0.13, abs(fract(vApexRoadUV.y / 14.0) - 0.77) * 14.0));
+          float _medLed  = (1.0 - smoothstep(0.0026, 0.0048 + _aaStud, abs(vApexRoadUV.x - 0.5))) *
+                           (1.0 - smoothstep(0.05, 0.13, abs(fract(vApexRoadUV.y / 12.0) - 0.78) * 12.0));
+          float _edgeLed = (1.0 - smoothstep(0.0024, 0.0048 + _aaStud, _edgeDistE)) *
+                           (1.0 - smoothstep(0.05, 0.13, abs(fract(vApexRoadUV.y / 16.0) - 0.50) * 16.0));
+          totalEmissiveRadiance += (
+            vec3(0.75, 0.94, 1.25) * _laneLed +
+            vec3(1.35, 0.76, 0.12) * _medLed +
+            vec3(1.25, 0.15, 0.12) * _edgeLed
+          ) * _studGlowFade * ${isWet ? '1.35' : '0.92'};
+        }`
       );
   };
   mat.needsUpdate = true;

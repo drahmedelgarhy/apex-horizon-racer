@@ -96,6 +96,7 @@ import {
   type RaceRewardBreakdown,
   type RaceResultRecord
 } from './services/firestoreService';
+import { uiIcon, type UiIconName } from './ui/icons';
 
 if (normalizeLocalhostIfNeeded()) {
   throw new Error('Redirecting to localhost for authentication compatibility');
@@ -108,35 +109,35 @@ type FleetFilter = 'all' | 'RWD' | 'AWD' | 'FWD';
 
 const OWNER_ADMIN_EMAIL = 'ahmed.elgarhy10@gmail.com';
 
-const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; labelAr: string; icon: string }> = [
-  { id: 'sunrise', labelAr: 'شروق', icon: '🌅' },
-  { id: 'day', labelAr: 'نهار', icon: '☀️' },
-  { id: 'sunset', labelAr: 'غروب', icon: '🌇' }
+const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; labelAr: string; icon: UiIconName }> = [
+  { id: 'sunrise', labelAr: 'شروق', icon: 'sunrise' },
+  { id: 'day', labelAr: 'نهار', icon: 'sun' },
+  { id: 'sunset', labelAr: 'غروب', icon: 'sunset' }
 ];
 
 const SHOWCASE_PRESETS: Array<{ id: ShowcaseCameraPreset; labelAr: string }> = [
-  { id: 'overview', labelAr: 'منظور كامل' },
+  { id: 'overview', labelAr: 'منظور 360°' },
   { id: 'front', labelAr: 'المقدمة' },
   { id: 'rear', labelAr: 'الخلفية' },
-  { id: 'wheel', labelAr: 'العجلات' },
+  { id: 'wheel', labelAr: 'الجنط والفرامل' },
   { id: 'side', labelAr: 'الجانبي' }
 ];
 
 const FEEL_PROFILE_BADGE_AR: Record<DrivingFeelProfileId, string> = {
-  comfort: '🛡️ COMFORT (M)',
-  sport: '⚙️ SPORT (M)',
-  pro: '🔥 PRO (M)'
+  comfort: 'COMFORT (M)',
+  sport: 'SPORT (M)',
+  pro: 'PRO (M)'
 };
 
 const SURFACE_LABELS: Record<string, string> = {
   asphalt: 'أسفلت جاف',
-  wet_asphalt: 'أسفلت مبلل 💧',
-  gravel: 'حصى جبلي 🪨',
-  dirt: 'تراب جبلي 🏜️',
-  sand: 'رمال ساحلية 🏖️',
-  orange_ramp: 'منحدر سرعة 🔥',
-  skyway: 'جسر سماوي',
-  gap: 'قفزة هوائية ✈️'
+  wet_asphalt: 'أسفلت مبلل',
+  gravel: 'حصى جبلي',
+  dirt: 'مسار ترابي',
+  sand: 'رمال ساحلية',
+  orange_ramp: 'منحدر تسارع',
+  skyway: 'جسر معلق',
+  gap: 'قفزة هوائية'
 };
 
 type LobbyMode = 'menu' | 'public_queue' | 'private_room';
@@ -404,7 +405,7 @@ function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
       void setActiveCar(existingSaved.id).catch(() => {});
     }
     if (!silent) {
-      showToast(`🚘 ${def.brand} · ${def.nameAr} (${def.drivetrain} · ${existingSaved.tier}${existingSaved.pi})`);
+      showToast(`${def.brand} · ${def.nameAr} (${def.drivetrain} · ${existingSaved.tier}${existingSaved.pi})`);
     }
     renderUI();
     return;
@@ -431,7 +432,7 @@ function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
         .catch(() => {});
     }
     if (!silent) {
-      showToast(`🚘 ${def.brand} · ${def.nameAr} (${def.drivetrain} · ${def.categoryAr})`);
+      showToast(`${def.brand} · ${def.nameAr} (${def.drivetrain} · ${def.categoryAr})`);
     }
     renderUI();
     return;
@@ -457,7 +458,7 @@ function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
   const previewBuild = createPresetCarForChassis(def.id, state.activeCar);
   showroom?.setCar(previewBuild);
   if (!silent) {
-    showToast(`👁️ معاينة ${def.brand} ${def.nameAr} (${def.price.toLocaleString()} CR) — لديك 11 سيارة خارقة مفتوحة مجاناً في 🚘 كل السيارات!`);
+    showToast(`معاينة ثلاثية الأبعاد: ${def.brand} ${def.nameAr} (${def.price.toLocaleString()} CR) — 11 سيارة خارقة مفتوحة مجاناً في معرض الأسطول`);
   }
   renderUI();
 }
@@ -591,7 +592,7 @@ onAuthStateChanged(auth, async (user) => {
 
     // Automatically seed all 14 supercars into Owner Admin's cloud garage if missing!
     if (isCurrentOwnerAdmin()) {
-      showToast('👑 تم تفعيل صلاحيات المالك الكاملة (Owner Admin) وفتح الـ 14 سيارة وجميع القطع!');
+      showToast('تم تفعيل صلاحيات المالك الكاملة (Owner Admin) وفتح جميع السيارات الـ 14 والترقيات');
       const ownedChassisSet = new Set(cars.map((c) => c.chassis));
       if (ownedChassisSet.size < CHASSIS_LIST.length) {
         const presets = CHASSIS_LIST.map((ch) => createPresetCarForChassis(ch.id));
@@ -688,15 +689,15 @@ async function handleAdminTuneCurrentCar(mode: 'max' | 'stock'): Promise<void> {
       showroom?.setCar(state.activeCar);
       showToast(
         mode === 'max'
-          ? `⚡ تم ترقية ${car.name} إلى أقصى مستوى MAX (${car.tier}${car.pi})!`
-          : `🔧 تم إعادة ${car.name} لإعدادات المصنع (${car.tier}${car.pi})`
+          ? `تمت ترقية ${car.name} إلى أقصى مستوى MAX (${car.tier}${car.pi})`
+          : `تمت إعادة ${car.name} إلى ضبط المصنع (${car.tier}${car.pi})`
       );
       renderUI();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذّر حفظ الترقية الفورية');
     }
   } else {
-    showToast(mode === 'max' ? '⚡ تم تفعيل أقصى ترقية MAX للسيارة الحالية!' : '🔧 تم إعادة السيارة لإعدادات المصنع');
+    showToast(mode === 'max' ? 'تم تفعيل أقصى ترقية MAX للسيارة الحالية' : 'تمت إعادة السيارة إلى ضبط المصنع');
   }
 }
 
@@ -720,8 +721,8 @@ async function handleAdminSpawnFullFleet(maxed: boolean): Promise<void> {
     }
     showToast(
       maxed
-        ? `🔥 تم توليد وحفظ الـ 14 سيارة كاملة بأقصى ترقية MAX في جراجك السحابي!`
-        : `🚘 تم توليد وحفظ الـ 14 سيارة كاملة في جراجك السحابي!`
+        ? 'تم توليد وحفظ جميع السيارات الـ 14 بأقصى ترقية MAX في جراجك السحابي'
+        : 'تم توليد وحفظ جميع السيارات الـ 14 في جراجك السحابي'
     );
     await refreshAdminOverview();
   } catch (err) {
@@ -745,7 +746,7 @@ async function handleAdminGrantPlayer(payload: {
     if (state.profile && profile.uid === state.profile.uid) {
       state.profile = profile;
     }
-    showToast(`✅ تم تحديث حساب اللاعب (${profile.displayName}) — الرصيد: ${profile.credits.toLocaleString()} CR`);
+    showToast(`تم تحديث حساب اللاعب (${profile.displayName}) — الرصيد: ${profile.credits.toLocaleString()} CR`);
     await refreshAdminOverview();
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'تعذّر تعديل حساب اللاعب');
@@ -756,7 +757,7 @@ async function handleAdminRoomAction(roomId: string, action: 'force_start' | 'cl
   if (!isCurrentOwnerAdmin() || !state.user) return;
   try {
     await adminRoomActionApi(roomId, action);
-    showToast(action === 'force_start' ? '🏁 تم بدء السباق في الغرفة فوراً!' : '✕ تم إغلاق الغرفة بنجاح');
+    showToast(action === 'force_start' ? 'تم بدء السباق في الغرفة فوراً' : 'تم إغلاق الغرفة بنجاح');
     await refreshAdminOverview();
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'تعذّر تنفيذ الأمر على الغرفة');
@@ -768,7 +769,7 @@ async function handleAdminDeleteLeaderboard(resultId: string): Promise<void> {
   try {
     await adminDeleteLeaderboardEntryApi(resultId);
     state.leaderboard = state.leaderboard.filter((r) => r.id !== resultId);
-    showToast('🗑️ تم حذف النتيجة من لوحة المتصدرين');
+    showToast('تم حذف النتيجة من لوحة المتصدرين');
     await refreshAdminOverview();
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'تعذّر حذف النتيجة');
@@ -1040,19 +1041,19 @@ function buildWhatsAppInviteHref(code: string): string {
   const trackName = getTrackDef(state.lobbyTrackId).nameAr;
   const carDef = getChassisDef(state.activeCar.chassis);
   const url = buildRoomInviteUrl(code);
-  const text = `🏎️ تعال سابقني الآن في APEX HORIZON!\n🗺️ الحلبة: ${trackName}\n🚘 سيارتي: ${carDef.brand} · ${carDef.nameAr}\n🔑 كود الروم: ${code}\n👇 اضغط للانضمام للسباق فوراً:\n${url}`;
+  const text = `انضم لسباقي المباشر في APEX HORIZON\nالحلبة: ${trackName}\nسيارتي: ${carDef.brand} · ${carDef.nameAr}\nكود الغرفة: ${code}\nرابط الدخول المباشر:\n${url}`;
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
 async function copyRoomInviteToClipboard(): Promise<void> {
   if (!state.lobbyRoomCode) return;
   const url = buildRoomInviteUrl(state.lobbyRoomCode);
-  const text = `🏎️ انضم لسباقي في APEX HORIZON!\n🔑 كود الروم: ${state.lobbyRoomCode}\n🔗 الدخول المباشر: ${url}`;
+  const text = `انضم لسباقي في APEX HORIZON\nكود الغرفة: ${state.lobbyRoomCode}\nالدخول المباشر: ${url}`;
   try {
     await navigator.clipboard.writeText(text);
-    showToast(`✅ تم نسخ كود الروم (${state.lobbyRoomCode}) ورابط الدعوة!`);
+    showToast(`تم نسخ كود الغرفة (${state.lobbyRoomCode}) ورابط الدعوة`);
   } catch {
-    showToast(`🔑 كود الروم: ${state.lobbyRoomCode}`);
+    showToast(`كود الغرفة: ${state.lobbyRoomCode}`);
   }
 }
 
@@ -1337,47 +1338,45 @@ function launchRace(opts: {
   raceStage.style.display = 'block';
   raceEngine?.dispose();
   raceEngine = null;
-  renderUI();
 
-  window.setTimeout(() => {
-    if (state.screen !== 'racing') return;
-    raceEngine = new RaceEngine(raceStage, labelsLayer, audio, {
-      ...opts,
-      mode: state.driveMode,
-      timeOfDay: state.settings.timeOfDay,
-      driverSettings: state.settings,
-      quality: getQualityConfig(state.qualityPreset),
-      onHUD: (hud) => updateRaceHUD(hud),
-      onWorldEvent: (evt) => {
-        if (evt.type === 'speed_trap') {
-          recordWorldEventMilestone({ speedTrapKmh: evt.value, drivenKmDelta: 0.9 });
-        } else if (evt.type === 'drift_zone') {
-          recordWorldEventMilestone({ driftZonePts: evt.value, drivenKmDelta: 0.4 });
-        } else if (evt.type === 'clean_sector') {
-          recordWorldEventMilestone({ cleanSector: true, drivenKmDelta: evt.drivenKmDelta ?? 0.45 });
-        } else if (evt.type === 'perfect_launch') {
-          recordWorldEventMilestone({ perfectLaunch: true });
-        }
-      },
-      onFinish: (summary) => {
-        recordWorldEventMilestone({
-          cleanRace: summary.cleanRace,
-          collisionsDelta: summary.collisionsCount,
-          drivenKmDelta: 9.8
-        });
-        state.finishSummary = summary;
-        renderUI();
-        if (state.user && state.activeRaceSessionId) {
-          void saveRaceOutcome(summary);
-        }
-      },
-      onSendTelemetry: (tel) => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'TELEMETRY', ...tel }));
-        }
+  // Render HUD first, then immediately mount RaceEngine synchronously (zero 24ms touch-control gap!)
+  renderUI();
+  raceEngine = new RaceEngine(raceStage, labelsLayer, audio, {
+    ...opts,
+    mode: state.driveMode,
+    timeOfDay: state.settings.timeOfDay,
+    driverSettings: state.settings,
+    quality: getQualityConfig(state.qualityPreset),
+    onHUD: (hud) => updateRaceHUD(hud),
+    onWorldEvent: (evt) => {
+      if (evt.type === 'speed_trap') {
+        recordWorldEventMilestone({ speedTrapKmh: evt.value, drivenKmDelta: 0.9 });
+      } else if (evt.type === 'drift_zone') {
+        recordWorldEventMilestone({ driftZonePts: evt.value, drivenKmDelta: 0.4 });
+      } else if (evt.type === 'clean_sector') {
+        recordWorldEventMilestone({ cleanSector: true, drivenKmDelta: evt.drivenKmDelta ?? 0.45 });
+      } else if (evt.type === 'perfect_launch') {
+        recordWorldEventMilestone({ perfectLaunch: true });
       }
-    });
-  }, 24);
+    },
+    onFinish: (summary) => {
+      recordWorldEventMilestone({
+        cleanRace: summary.cleanRace,
+        collisionsDelta: summary.collisionsCount,
+        drivenKmDelta: 9.8
+      });
+      state.finishSummary = summary;
+      renderUI();
+      if (state.user && state.activeRaceSessionId) {
+        void saveRaceOutcome(summary);
+      }
+    },
+    onSendTelemetry: (tel) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'TELEMETRY', ...tel }));
+      }
+    }
+  });
 }
 
 async function saveRaceOutcome(summary: RaceFinishSummary): Promise<void> {
@@ -1428,12 +1427,12 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (!elPos) return;
   if (hud.mode === 'freeroam') {
     elPos.textContent = hud.driftZoneActive
-      ? `🔥 ${hud.driftZoneScore.toLocaleString()}`
+      ? `${hud.driftZoneScore.toLocaleString()} PTS`
       : hud.lastSpeedTrapKmh > 0
-      ? `📸 ${hud.lastSpeedTrapKmh} KM/H`
-      : '🌍 حر';
+      ? `${hud.lastSpeedTrapKmh} KM/H`
+      : 'FREE';
   } else {
-    elPos.textContent = `${hud.position} / ${hud.totalRacers}`;
+    elPos.textContent = `P${hud.position} / ${hud.totalRacers}`;
   }
   const elDist = document.getElementById('hud-dist');
   if (elDist) {
@@ -1447,7 +1446,7 @@ function updateRaceHUD(hud: RaceHUDState): void {
         ? 'جولة مفتوحة · 4 حارات'
         : hud.totalLaps > 1
         ? `اللفة ${hud.currentLap} / ${hud.totalLaps}`
-        : 'سباق طويل · 4 حارات';
+        : 'سباق الجائزة الكبرى · 4 حارات';
   }
   const elSpeed = document.getElementById('hud-speed');
   if (elSpeed) elSpeed.textContent = String(hud.speedKmh);
@@ -1455,8 +1454,19 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (elGear) {
     elGear.textContent = hud.gearLabel === 'R' || hud.gearLabel === 'N' ? hud.gearLabel : `G${hud.gearLabel}`;
   }
+  const rpmPct = Math.max(4, Math.min(100, hud.rpmNorm * 100));
   const elRpm = document.getElementById('hud-rpm');
-  if (elRpm) elRpm.style.width = `${Math.max(4, Math.min(100, hud.rpmNorm * 100))}%`;
+  if (elRpm) elRpm.style.width = `${rpmPct}%`;
+  const elRpmArc = document.getElementById('hud-rpm-arc');
+  if (elRpmArc) {
+    const arcLen = 198;
+    const offset = arcLen * (1 - Math.max(0.03, Math.min(1, hud.rpmNorm)));
+    elRpmArc.setAttribute('stroke-dashoffset', offset.toFixed(1));
+    elRpmArc.setAttribute(
+      'stroke',
+      hud.rpmNorm > 0.88 ? '#ef4444' : hud.rpmNorm > 0.68 ? '#f97316' : '#e8c686'
+    );
+  }
   const elNitro = document.getElementById('hud-nitro');
   if (elNitro) elNitro.style.width = `${Math.max(0, Math.min(100, hud.nitroPct))}%`;
   const elProg = document.getElementById('hud-prog');
@@ -1479,18 +1489,18 @@ function updateRaceHUD(hud: RaceHUDState): void {
   const elSurf = document.getElementById('hud-surface');
   if (elSurf) {
     elSurf.textContent = hud.isDrifting
-      ? `🔥 دريفت ${hud.driftAngleDeg}°`
+      ? `DRIFT ${hud.driftAngleDeg}°`
       : hud.inTunnel
-      ? '🏔️ نفق صخري'
+      ? 'نفق جبلي مضاء'
       : SURFACE_LABELS[hud.surface] || 'أسفلت جاف';
   }
   const elCamBtn = document.getElementById('btn-cam');
   if (elCamBtn) {
-    elCamBtn.textContent = `كاميرا: ${CAMERA_MODE_LABELS[hud.cameraMode]} (C)`;
+    elCamBtn.innerHTML = `${uiIcon('camera', 14)}<span class="nav-lbl-full">${CAMERA_MODE_LABELS[hud.cameraMode]} (C)</span>`;
   }
   const elFeelBtn = document.getElementById('btn-drift-mode');
   if (elFeelBtn) {
-    elFeelBtn.textContent = FEEL_PROFILE_BADGE_AR[hud.feelProfile] || '⚙️ SPORT (M)';
+    elFeelBtn.innerHTML = `${uiIcon('sliders', 13)} <span>${FEEL_PROFILE_BADGE_AR[hud.feelProfile] || 'SPORT (M)'}</span>`;
     elFeelBtn.className = `btn btn-feel-mode ${hud.feelProfile} btn-sm`;
   }
   const elFps = document.getElementById('hud-fps');
@@ -1533,9 +1543,9 @@ function updateRaceHUD(hud: RaceHUDState): void {
       const hint = document.getElementById('launch-rpm-title');
       if (hint) {
         hint.textContent = hud.launchOverRev
-          ? '⚠️ RPM مرتفع جداً — خفّف البنزين قليلاً!'
+          ? 'RPM مرتفع جداً — خفّف البنزين قليلاً'
           : hud.launchInSweetSpot
-          ? '✅ مثالي! ثبّت الـ RPM داخل المنطقة الخضراء!'
+          ? 'نطاق مثالي — ثبّت الـ RPM داخل المنطقة الخضراء'
           : 'اضغط بنزين (W) وثبّت الـ RPM في المنطقة الخضراء للانطلاق المثالي';
       }
     } else {
@@ -1550,9 +1560,9 @@ function updateRaceHUD(hud: RaceHUDState): void {
       elLaunchBanner.className = `launch-banner ${hud.launchResult === 'wheelspin' ? 'wheelspin' : hud.launchResult === 'bog' ? 'bog' : ''}`;
       elLaunchBanner.textContent =
         hud.launchResult === 'perfect'
-          ? '🚀 انطلاقة مثالية! PERFECT LAUNCH'
+          ? 'انطلاقة مثالية — PERFECT LAUNCH'
           : hud.launchResult === 'wheelspin'
-          ? '🔥 تفحيط قوي! WHEELSPIN'
+          ? 'انزلاق انطلاق — WHEELSPIN'
           : 'انطلاقة هادئة — ارفع الـ RPM المرة القادمة';
     } else {
       elLaunchBanner.style.opacity = '0';
@@ -1579,7 +1589,7 @@ function renderTimeOfDaySwitcher(): string {
     <div class="seg-control" title="وقت اليوم والإضاءة الجوية">
       ${TIME_OF_DAY_OPTIONS.map(
         (t) =>
-          `<button class="seg-btn ${state.settings.timeOfDay === t.id ? 'active' : ''}" data-tod="${t.id}">${t.icon} ${t.labelAr}</button>`
+          `<button class="seg-btn ${state.settings.timeOfDay === t.id ? 'active' : ''}" data-tod="${t.id}">${uiIcon(t.icon, 13)} <span>${t.labelAr}</span></button>`
       ).join('')}
     </div>
   `;
@@ -1779,7 +1789,7 @@ function renderDrawerContent(): string {
           <span class="ltr" style="color:var(--lux-champagne); font-weight:700;">${hp.drivetrain} · ${hp.massKg} KG</span>
         </div>
         <div style="font-size:11px; color:#cbd5e1; line-height:1.55;">
-          <div>🔊 ${ap.labelAr} (<span class="ltr">${ap.idleRpm}–${ap.redlineRpm} RPM · ${hp.gearboxType.toUpperCase()}</span>)</div>
+          <div>${uiIcon('soundOn', 13)} ${ap.labelAr} (<span class="ltr">${ap.idleRpm}–${ap.redlineRpm} RPM · ${hp.gearboxType.toUpperCase()}</span>)</div>
           <div class="ltr" style="font-size:10.5px; color:var(--text-dim);">Weight F/R ${frontPct}/${100 - frontPct}% · Tires ${hp.frontTireWidthMm}/${hp.rearTireWidthMm}mm · Steering ${hp.steeringRatio}:1 · Diff ${hp.diffType}</div>
         </div>
       </div>
@@ -1789,12 +1799,12 @@ function renderDrawerContent(): string {
           ? `
         <div class="upgrade-item" style="border-color:rgba(250,204,21,0.55); background:linear-gradient(135deg, rgba(250,204,21,0.16), rgba(15,23,42,0.85));">
           <div class="upgrade-top">
-            <strong>👑 ترقية إدارية فورية (Owner Admin)</strong>
+            <strong>${uiIcon('crown', 14)} ترقية إدارية فورية (Owner Admin)</strong>
             <span class="ltr" style="color:#fde68a; font-weight:800;">0 CR</span>
           </div>
           <div style="display:flex; gap:6px; margin-top:4px;">
-            <button id="btn-drawer-admin-max" class="btn btn-primary btn-sm" style="flex:1;">⚡ ترقية كاملة MAX (Lv.5)</button>
-            <button id="btn-drawer-admin-stock" class="btn btn-ghost btn-sm" style="flex:0.8;">🔧 ضبط المصنع</button>
+            <button id="btn-drawer-admin-max" class="btn btn-primary btn-sm" style="flex:1;">${uiIcon('bolt', 13)} ترقية كاملة MAX (Lv.5)</button>
+            <button id="btn-drawer-admin-stock" class="btn btn-ghost btn-sm" style="flex:0.8;">${uiIcon('wrench', 13)} ضبط المصنع</button>
           </div>
         </div>
       `
@@ -1818,7 +1828,7 @@ function renderDrawerContent(): string {
               ${[0, 1, 2, 3, 4].map((i) => `<span class="pip ${i < lvl ? 'on' : ''}"></span>`).join('')}
             </div>
             <button class="btn btn-sm ${lvl >= 5 ? 'btn-ghost' : 'btn-primary'}" ${lvl >= 5 ? 'disabled' : ''} data-upgrade="${u.key}">
-              ${lvl >= 5 ? 'أقصى مستوى MAX' : isCurrentOwnerAdmin() ? 'تطوير مجاني 👑 (0 CR)' : `تطوير (${nextCost.toLocaleString()} CR)`}
+              ${lvl >= 5 ? 'أقصى مستوى MAX' : isCurrentOwnerAdmin() ? `${uiIcon('crown', 13)} تطوير مجاني (0 CR)` : `تطوير (${nextCost.toLocaleString()} CR)`}
             </button>
           </div>
         `;
@@ -1855,7 +1865,7 @@ function renderDrawerContent(): string {
             ? `<div style="font-size:11px; color:#93c5fd; border-top:1px solid var(--border-soft); padding-top:6px;">
                 الرخصة التالية (${snap.nextLicense.nameAr}): ${snap.nextLicense.reqAr}
               </div>`
-            : `<div style="font-size:11px; color:#facc15;">🏆 وصلت لأعلى رخصة قيادة في APEX HORIZON!</div>`
+            : `<div style="font-size:11px; color:#facc15;">${uiIcon('trophy', 13)} وصلت لأعلى رخصة قيادة في APEX HORIZON</div>`
         }
       </div>
 
@@ -1886,7 +1896,7 @@ function renderDrawerContent(): string {
               return `
                 <div class="challenge-item ${ch.completed ? 'done' : ''}">
                   <div class="challenge-top">
-                    <span>${ch.completed ? '✅' : '🎯'} ${ch.titleAr}</span>
+                    <span>${ch.completed ? uiIcon('check', 13) : uiIcon('flag', 13)} ${ch.titleAr}</span>
                     <span class="ltr" style="color:${ch.completed ? '#86efac' : '#cbd5e1'};">${ch.progress}/${ch.target} ${ch.unitAr}</span>
                   </div>
                   <div style="font-size:11px; color:var(--text-dim);">${ch.descAr}</div>
@@ -2059,12 +2069,73 @@ function renderDrawerContent(): string {
   `;
 }
 
+const EMPTY_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+let thumbHydrationRaf = 0;
+
+function getDisplayCarForChassis(chassisId: ChassisId): CarBuild {
+  if (state.activeCar.chassis === chassisId) {
+    return state.activeCar;
+  }
+  const saved = state.cars.find((c) => c.chassis === chassisId && c.id !== 'starter-valkyrie');
+  return saved || createPresetCarForChassis(chassisId);
+}
+
+function scheduleCarThumbnailHydration(): void {
+  if (thumbHydrationRaf || state.screen !== 'hub' || !showroom) return;
+  const step = () => {
+    thumbHydrationRaf = 0;
+    if (state.screen !== 'hub' || !showroom) return;
+    const pending = Array.from(
+      document.querySelectorAll<HTMLImageElement>('img.car-3d-thumb[data-car-thumb]')
+    );
+    if (pending.length === 0) return;
+
+    let renderedCount = 0;
+    const renderedByChassis = new Map<ChassisId, string>();
+    for (const img of pending) {
+      const chId = img.dataset.carThumb as ChassisId;
+      let url = renderedByChassis.get(chId);
+      if (!url) {
+        const carObj = getDisplayCarForChassis(chId);
+        const cached = showroom.getCachedCarThumbnail(carObj);
+        if (cached) {
+          url = cached;
+        } else {
+          if (renderedCount >= 3) continue;
+          url = showroom.renderCarThumbnail(carObj);
+          renderedCount++;
+        }
+        if (url) renderedByChassis.set(chId, url);
+      }
+      if (url) {
+        img.src = url;
+        img.classList.add('ready');
+        img.removeAttribute('data-car-thumb');
+      }
+    }
+
+    if (document.querySelector('img.car-3d-thumb[data-car-thumb]')) {
+      thumbHydrationRaf = requestAnimationFrame(step);
+    }
+  };
+  thumbHydrationRaf = requestAnimationFrame(step);
+}
+
+function renderCar3DThumbImg(chassisId: ChassisId, alt: string): string {
+  const sample = getDisplayCarForChassis(chassisId);
+  const cached = showroom?.getCachedCarThumbnail(sample);
+  if (cached) {
+    return `<img class="car-3d-thumb ready" src="${cached}" alt="${escapeHtml(alt)}" decoding="async" />`;
+  }
+  return `<img class="car-3d-thumb" data-car-thumb="${chassisId}" src="${EMPTY_PIXEL}" alt="${escapeHtml(alt)}" decoding="async" />`;
+}
+
 function renderFeelProfileSelectorHtml(): string {
   const order: DrivingFeelProfileId[] = ['comfort', 'sport', 'pro'];
-  const icons: Record<DrivingFeelProfileId, string> = {
-    comfort: '🛡️',
-    sport: '⚙️',
-    pro: '🔥'
+  const icons: Record<DrivingFeelProfileId, UiIconName> = {
+    comfort: 'shield',
+    sport: 'sliders',
+    pro: 'bolt'
   };
   return `
     <div class="feel-profile-grid">
@@ -2074,7 +2145,7 @@ function renderFeelProfileSelectorHtml(): string {
           const active = state.settings.feelProfile === id;
           return `
             <button type="button" class="feel-profile-card ${id} ${active ? 'active' : ''}" data-feel-profile="${id}">
-              <strong>${icons[id]} ${p.nameEn}</strong>
+              <strong>${uiIcon(icons[id], 14)} ${p.nameEn}</strong>
               <small>${id === 'sport' ? 'موصى به — توازن مثالي وثبات ودريفت متوقع' : id === 'comfort' ? 'للمبتدئين — ثبات وتسامح توجيه أعلى' : 'للمحترفين — تحكم مباشر وحرية انزلاق قصوى'}</small>
             </button>
           `;
@@ -2097,39 +2168,39 @@ function renderUI(): void {
         <div class="brand">
           <button id="btn-exit-race" class="btn btn-ghost btn-sm">خروج</button>
           <div class="race-brand-meta">
-            <div class="brand-title">${isFreeRoam ? `🌍 ${trackDef.nameAr}` : trackDef.nameAr}</div>
-            <div class="brand-sub ltr">${state.activeCar.name} · ${stats.tier} ${stats.pi}</div>
+            <div class="brand-title">${trackDef.nameAr}</div>
+            <div class="brand-sub ltr">${escapeHtml(state.activeCar.name)} · ${stats.tier} ${stats.pi}</div>
           </div>
         </div>
         <div class="hud-pills">
           <span id="hud-fps" class="pill ltr desktop-only-topbar" style="font-size:11px; color:#93c5fd;">60 FPS</span>
           <span class="desktop-only-topbar">${renderTimeOfDaySwitcher()}</span>
           <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
-          <button id="btn-drift-mode" class="btn btn-feel-mode ${feelId} btn-sm" title="تبديل نمط استجابة القيادة Comfort / Sport / Pro (M)">${FEEL_PROFILE_BADGE_AR[feelId]}</button>
-          <button id="btn-mobile-steer-cycle" class="btn btn-ghost btn-sm mobile-only-pill" title="تبديل تحكم التوجيه">${steerMode === 'wheel' ? '🛞 دركسيون' : steerMode === 'tilt' ? '📱 إمالة' : '◀▶ أزرار'}</button>
-          <button id="btn-telemetry-hud" class="btn btn-ghost btn-sm desktop-only-topbar" title="إظهار أو إخفاء لوحة القياسات الهندسية الحية (T)">📊 القياسات (T)</button>
-          <button id="btn-recover" class="btn btn-recover btn-sm" title="إعادة السيارة فوراً لمنتصف الطريق (R)"><span class="nav-lbl-full">↩ للطريق (R)</span><span class="nav-lbl-compact">↩ طريق</span></button>
-          <button id="btn-cam" class="btn btn-ghost btn-sm"><span class="nav-lbl-full">كاميرا: خلفية (C)</span><span class="nav-lbl-compact">🎥</span></button>
-          <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇' : '🔊'}</button>
+          <button id="btn-drift-mode" class="btn btn-feel-mode ${feelId} btn-sm" title="تبديل نمط استجابة القيادة Comfort / Sport / Pro (M)">${uiIcon('sliders', 13)} <span>${FEEL_PROFILE_BADGE_AR[feelId]}</span></button>
+          <button id="btn-mobile-steer-cycle" class="btn btn-ghost btn-sm mobile-only-pill" title="تبديل تحكم التوجيه">${steerMode === 'wheel' ? `${uiIcon('wheel', 13)} دركسيون` : steerMode === 'tilt' ? `${uiIcon('phone', 13)} إمالة` : 'أزرار التوجيه'}</button>
+          <button id="btn-telemetry-hud" class="btn btn-ghost btn-sm desktop-only-topbar" title="إظهار أو إخفاء لوحة القياسات الهندسية الحية (T)">${uiIcon('gauge', 14)} <span>القياسات (T)</span></button>
+          <button id="btn-recover" class="btn btn-recover btn-sm" title="إعادة السيارة فوراً لمنتصف الطريق (R)">${uiIcon('reset', 14)} <span class="nav-lbl-full">للطريق (R)</span><span class="nav-lbl-compact">طريق</span></button>
+          <button id="btn-cam" class="btn btn-ghost btn-sm">${uiIcon('camera', 14)} <span class="nav-lbl-full">خلفية (C)</span></button>
+          <button id="btn-mute" class="btn btn-ghost btn-sm" aria-label="كتم أو تشغيل الصوت">${uiIcon(audio.isMuted() ? 'soundOff' : 'soundOn', 15)}</button>
         </div>
       </div>
 
       <div class="race-hud">
         <div class="hud-pos-box">
           <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'أحداث العالم' : 'المركز'}</div>
-          <div id="hud-pos" class="hud-pos-num">${isFreeRoam ? '🌍 حر' : '1 / 8'}</div>
+          <div id="hud-pos" class="hud-pos-num">${isFreeRoam ? 'FREE' : 'P1 / 8'}</div>
           <div id="hud-time" class="ltr" style="font-size:12px; color:#93c5fd;">0:00.0</div>
         </div>
 
         <div class="hud-dist-box">
-          <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'العالم المفتوح' : 'المسافة للنهاية'}</div>
+          <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'العالم المفتوح' : 'المسافة المتبقية'}</div>
           <div id="hud-dist" class="ltr" style="font-size:20px; font-weight:700;">${trackDef.lengthLabel}</div>
           <div id="hud-lap" style="font-size:11.5px; color:#fde68a; font-weight:700;">${
             isFreeRoam
               ? 'جولة مفتوحة · 4 حارات'
               : (trackDef.defaultLaps ?? 1) > 1
               ? `اللفة 1 / ${state.raceDistanceMode === 'endurance' ? (trackDef.defaultLaps ?? 2) + 1 : trackDef.defaultLaps}`
-              : 'سباق طويل · 4 حارات'
+              : 'سباق الجائزة الكبرى · 4 حارات'
           }</div>
         </div>
 
@@ -2158,7 +2229,7 @@ function renderUI(): void {
           </div>
         </div>
 
-        <div id="hud-launch-banner" class="launch-banner" style="opacity:0;">🚀 انطلاقة مثالية!</div>
+        <div id="hud-launch-banner" class="launch-banner" style="opacity:0;">انطلاقة مثالية</div>
 
         <div class="hud-controls-hint">W/↑ بنزين · S/↓ فرامل · A/D توجيه · Space جلنط/دريفت · Q/E غيار يدوي · M نمط القيادة · T القياسات · L خط المسار · R للطريق · C كاميرا</div>
 
@@ -2166,10 +2237,14 @@ function renderUI(): void {
           <div id="hud-prog" class="hud-progress-fill" style="width:0%;"></div>
         </div>
 
-        <div class="hud-speedo">
+        <div class="hud-speedo hud-speedo-3d">
+          <svg class="speedo-arc-svg" viewBox="0 0 160 100" aria-hidden="true">
+            <path d="M 18 88 A 63 63 0 0 1 142 88" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="7" stroke-linecap="round"/>
+            <path id="hud-rpm-arc" d="M 18 88 A 63 63 0 0 1 142 88" fill="none" stroke="#e8c686" stroke-width="7" stroke-linecap="round" stroke-dasharray="198" stroke-dashoffset="170"/>
+          </svg>
           <div class="speed-top-row">
             <span id="hud-gear" class="gear-badge ltr">N</span>
-            <span class="ltr">KM/H</span>
+            <span class="ltr speed-unit-lbl">KM/H</span>
           </div>
           <div id="hud-speed" class="speed-val">0</div>
           <div class="rpm-bar"><div id="hud-rpm" class="rpm-fill" style="width:15%;"></div></div>
@@ -2197,7 +2272,7 @@ function renderUI(): void {
             </div>
           `
               : steerMode === 'tilt'
-              ? `<div class="touch-tilt-badge">📱 توجيه بالإمالة فعّال</div>`
+              ? `<div class="touch-tilt-badge">${uiIcon('phone', 14)} توجيه بالإمالة فعّال</div>`
               : `
             <button class="touch-btn" data-touch="left">←</button>
             <button class="touch-btn" data-touch="right">→</button>
@@ -2222,9 +2297,9 @@ function renderUI(): void {
           ? `
         <div class="modal-backdrop">
           <div class="modal-card">
-            <h2 style="font-size:22px;">🏁 انتهى السباق — المركز ${state.finishSummary.position} من ${state.finishSummary.totalRacers}</h2>
+            <h2 style="font-size:21px; display:flex; align-items:center; gap:8px;">${uiIcon('trophy', 20)} <span>نتيجة السباق — المركز ${state.finishSummary.position} من ${state.finishSummary.totalRacers}</span></h2>
             <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; text-align:center;">
-              <div class="upgrade-item"><small>الزمن</small><strong class="ltr">${formatMs(state.finishSummary.finishTimeMs)}</strong></div>
+              <div class="upgrade-item"><small>الزمن الرسمي</small><strong class="ltr">${formatMs(state.finishSummary.finishTimeMs)}</strong></div>
               <div class="upgrade-item"><small>Skill Chain</small><strong class="ltr" style="color:var(--accent-gold);">${state.finishSummary.skillScore.toLocaleString()}</strong></div>
               <div class="upgrade-item"><small>المكافأة</small><strong class="ltr" style="color:#4ade80;">+${state.finishSummary.creditsEarned.toLocaleString()} CR</strong></div>
             </div>
@@ -2243,7 +2318,7 @@ function renderUI(): void {
                 .map(
                   (st, idx) => `
                 <div class="table-row ${st.isPlayer ? 'me' : ''}">
-                  <span>#${idx + 1} ${st.name} ${st.isOnline && !st.isPlayer ? '(LIVE)' : !st.isPlayer ? '(AI)' : ''}</span>
+                  <span>#${idx + 1} ${escapeHtml(st.name)} ${st.isOnline && !st.isPlayer ? '<em class="live-inline-tag">LIVE</em>' : ''}</span>
                   <span class="ltr">${st.tier}${st.pi} · ${formatMs(st.finishTimeMs)}</span>
                 </div>
               `
@@ -2260,8 +2335,8 @@ function renderUI(): void {
             `
             }
             <div style="display:flex; gap:8px;">
-              <button id="btn-race-again" class="btn btn-primary" style="flex:1;">سباق جديد</button>
-              <button id="btn-back-hub" class="btn btn-ghost" style="flex:1;">العودة للجراج</button>
+              <button id="btn-race-again" class="btn btn-primary" style="flex:1;">${uiIcon('play', 14)} سباق جديد</button>
+              <button id="btn-back-hub" class="btn btn-ghost" style="flex:1;">العودة للمعرض</button>
             </div>
           </div>
         </div>
@@ -2286,7 +2361,7 @@ function renderUI(): void {
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub desktop-only-topbar">Simcade v9.1 • 14 سيارة حقيقية النحت • أونلاين عالمي ورومات أصدقاء</div>
+          <div class="brand-sub desktop-only-topbar">REAL-TIME 3D MOTORSPORT • 14 SCULPTED SUPERCARS • GLOBAL & PRIVATE CIRCUITS</div>
         </div>
       </div>
 
@@ -2295,17 +2370,17 @@ function renderUI(): void {
         <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
         ${
           isOwnerAdmin
-            ? `<button id="btn-open-admin" class="btn btn-admin-crown btn-sm" title="لوحة تحكم المالك الشاملة">👑 لوحة الإدارة</button>`
+            ? `<button id="btn-open-admin" class="btn btn-admin-crown btn-sm" title="لوحة تحكم المالك الشاملة">${uiIcon('crown', 14)} <span>لوحة الإدارة</span></button>`
             : ''
         }
-        <div class="pill cr ltr">${isOwnerAdmin ? '👑 ' : ''}CR ${getCredits().toLocaleString()}</div>
+        <div class="pill cr ltr">${isOwnerAdmin ? `${uiIcon('crown', 13)} ` : ''}CR ${getCredits().toLocaleString()}</div>
         <div class="pill tier-pill" style="border-color:${getTierColor(stats.tier)}; color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</div>
-        <button id="btn-fullscreen" class="btn btn-ghost btn-sm" title="ملء الشاشة">⛶</button>
-        <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇' : '🔊'}</button>
+        <button id="btn-fullscreen" class="btn btn-ghost btn-sm" title="ملء الشاشة">${uiIcon('fullscreen', 14)}</button>
+        <button id="btn-mute" class="btn btn-ghost btn-sm" aria-label="كتم أو تشغيل الصوت">${uiIcon(audio.isMuted() ? 'soundOff' : 'soundOn', 15)}</button>
         ${
           state.user
             ? `
-          <button id="btn-signout" class="btn btn-ghost btn-sm">${isOwnerAdmin ? '👑 ' : ''}${escapeHtml(state.user.displayName || 'سائق')}</button>
+          <button id="btn-signout" class="btn btn-ghost btn-sm">${isOwnerAdmin ? uiIcon('crown', 13) : uiIcon('driver', 13)} <span>${escapeHtml(state.user.displayName || 'سائق')}</span></button>
         `
             : `
           <button id="btn-signin" class="btn btn-online btn-sm"><span class="nav-lbl-full">تسجيل الدخول بـ Google</span><span class="nav-lbl-compact">دخول Google</span></button>
@@ -2319,13 +2394,13 @@ function renderUI(): void {
         <div class="car-card-floating ${state.mobileStatsExpanded ? 'mobile-expanded' : ''}">
           <div class="car-title-row">
             <div class="car-title-meta">
-              <div class="ltr" style="font-size:10px; font-weight:700; letter-spacing:1.1px; color:var(--lux-champagne);">${activeChassisDef.brand} · ${activeChassisDef.drivetrain} · ${state.settings.feelProfile.toUpperCase()}</div>
+              <div class="ltr car-brand-kicker">${activeChassisDef.brand} · ${activeChassisDef.drivetrain} · ${state.settings.feelProfile.toUpperCase()}</div>
               <strong class="car-name-heading">${escapeHtml(state.activeCar.name)}</strong>
-              <div class="car-audio-sub">${activeChassisDef.categoryAr} · 🔊 ${activeAudioDef.labelAr}</div>
+              <div class="car-audio-sub">${activeChassisDef.categoryAr} · ${activeAudioDef.labelAr}</div>
             </div>
             <div class="car-badge-actions">
               <span class="tier-badge" style="background:${getTierColor(stats.tier)};">${stats.tier} ${stats.pi}</span>
-              <button type="button" id="btn-toggle-car-stats" class="mobile-stats-toggle">${state.mobileStatsExpanded ? 'إخفاء ▴' : '📊 المواصفات ▾'}</button>
+              <button type="button" id="btn-toggle-car-stats" class="mobile-stats-toggle">${state.mobileStatsExpanded ? 'إخفاء ▴' : `${uiIcon('gauge', 13)} المواصفات ▾`}</button>
             </div>
           </div>
           <div class="car-stats-collapsible">
@@ -2351,21 +2426,21 @@ function renderUI(): void {
         <div class="hub-nav-strip">
           ${
             isOwnerAdmin
-              ? `<button id="btn-nav-admin" class="btn btn-admin-crown"><span class="nav-lbl-full">👑 لوحة الإدارة الشاملة (Owner)</span><span class="nav-lbl-compact">👑 الإدارة</span></button>`
+              ? `<button id="btn-nav-admin" class="btn btn-admin-crown">${uiIcon('crown', 15)} <span class="nav-lbl-full">لوحة الإدارة الشاملة</span><span class="nav-lbl-compact">الإدارة</span></button>`
               : ''
           }
-          <button id="btn-nav-fleet-gallery" class="btn btn-fleet-highlight"><span class="nav-lbl-full">🚘 معرض السيارات الكامل (14 سيارة)</span><span class="nav-lbl-compact">🚘 السيارات (14)</span></button>
-          <button class="btn btn-ghost" data-open-tab="builder"><span class="nav-lbl-full">🎨 الجراج وتصميم السيارة</span><span class="nav-lbl-compact">🎨 الجراج</span></button>
-          <button class="btn btn-ghost" data-open-tab="tires"><span class="nav-lbl-full">🛞 متجر الإطارات والجنوط</span><span class="nav-lbl-compact">🛞 الإطارات</span></button>
-          <button class="btn btn-ghost" data-open-tab="upgrades"><span class="nav-lbl-full">⚡ تطوير الأداء</span><span class="nav-lbl-compact">⚡ التطوير</span></button>
-          <button class="btn btn-ghost" data-open-tab="driver"><span class="nav-lbl-full">👤 ملف السائق والتحديات (${driverSnap.license.badge})</span><span class="nav-lbl-compact">👤 السائق (${driverSnap.license.badge})</span></button>
-          <button class="btn btn-ghost" data-open-tab="settings"><span class="nav-lbl-full">⚙️ إعدادات القيادة والصوت</span><span class="nav-lbl-compact">⚙️ الإعدادات</span></button>
-          <button class="btn btn-ghost" data-open-tab="leaderboard"><span class="nav-lbl-full">🏆 لوحة المتصدرين</span><span class="nav-lbl-compact">🏆 المتصدرون</span></button>
+          <button id="btn-nav-fleet-gallery" class="btn btn-fleet-highlight">${uiIcon('grid', 15)} <span class="nav-lbl-full">معرض الأسطول ثلاثي الأبعاد (14)</span><span class="nav-lbl-compact">الأسطول (14)</span></button>
+          <button class="btn btn-ghost" data-open-tab="builder">${uiIcon('paint', 15)} <span class="nav-lbl-full">الجراج وهندسة الهيكل</span><span class="nav-lbl-compact">الجراج</span></button>
+          <button class="btn btn-ghost" data-open-tab="tires">${uiIcon('wheel', 15)} <span class="nav-lbl-full">الإطارات والجنوط</span><span class="nav-lbl-compact">الإطارات</span></button>
+          <button class="btn btn-ghost" data-open-tab="upgrades">${uiIcon('bolt', 15)} <span class="nav-lbl-full">تطوير الأداء والمحرك</span><span class="nav-lbl-compact">التطوير</span></button>
+          <button class="btn btn-ghost" data-open-tab="driver">${uiIcon('driver', 15)} <span class="nav-lbl-full">ملف السائق (${driverSnap.license.badge})</span><span class="nav-lbl-compact">السائق (${driverSnap.license.badge})</span></button>
+          <button class="btn btn-ghost" data-open-tab="settings">${uiIcon('sliders', 15)} <span class="nav-lbl-full">إعدادات القيادة والصوت</span><span class="nav-lbl-compact">الإعدادات</span></button>
+          <button class="btn btn-ghost" data-open-tab="leaderboard">${uiIcon('trophy', 15)} <span class="nav-lbl-full">لوحة المتصدرين</span><span class="nav-lbl-compact">المتصدرون</span></button>
         </div>
       </div>
 
       <div class="hub-bottom">
-        <div class="portrait-pro-tip">📱 <strong>أفضل وضع للقيادة والسباق:</strong> بالعرض (Landscape) بكلتا اليدين — أو عدّل سيارتك والعب بالطول بحرية</div>
+        <div class="portrait-pro-tip">${uiIcon('phone', 14)} <strong>أفضل تجربة سباق:</strong> وضع العرض (Landscape) بكلتا اليدين — أو عدّل سيارتك والعب بالطول بحرية</div>
 
         <div class="showcase-cam-bar">
           ${SHOWCASE_PRESETS.map(
@@ -2375,20 +2450,29 @@ function renderUI(): void {
         </div>
 
         <div class="car-fleet-wrap" aria-label="تبديل السيارات الـ 14">
-          <button id="btn-open-fleet-gallery" class="fleet-gallery-btn" title="عرض كل الـ 14 سيارة في شبكة واحدة">🚘 كل السيارات (14)</button>
+          <button id="btn-open-fleet-gallery" class="fleet-gallery-btn" title="عرض كل الـ 14 سيارة بتصيير ثلاثي الأبعاد">${uiIcon('grid', 15)} <span>معرض 3D (14)</span></button>
           <button id="btn-fleet-prev" class="fleet-arrow" title="السيارة السابقة">‹</button>
           <div id="car-fleet-strip" class="car-fleet-strip">
             ${CHASSIS_LIST.map((ch) => {
               const owned = ownsPart(`chassis:${ch.id}`, ch.price);
               const isAct = state.activeCar.chassis === ch.id;
+              const dispCar = getDisplayCarForChassis(ch.id);
+              const dispStats = computeCarStats(dispCar);
               return `
-                <button class="fleet-pill ${isAct ? 'active' : ''}" data-fleet-car="${ch.id}" title="${ch.brand} ${ch.nameEn} — ${ch.descAr}">
-                  <div class="fleet-pill-top">
-                    <span class="fleet-brand">${ch.brand}</span>
-                    <span class="fleet-dot" style="background:${ch.defaultPaint};"></span>
+                <button class="fleet-pill fleet-pill-3d ${isAct ? 'active' : ''}" data-fleet-car="${ch.id}" title="${ch.brand} ${ch.nameEn} — ${ch.descAr}">
+                  <div class="fleet-pill-3d-stage">
+                    ${renderCar3DThumbImg(ch.id, `${ch.brand} ${ch.nameEn}`)}
+                    <span class="fleet-pill-tier ltr" style="background:${getTierColor(dispStats.tier)};">${dispStats.tier}${dispStats.pi}</span>
+                    <span class="fleet-pill-drive ltr">${ch.drivetrain}</span>
                   </div>
-                  <div class="fleet-name">${ch.nameAr}</div>
-                  <div class="fleet-cat">${ch.categoryAr} · ${owned ? `✅ ${ch.drivetrain}` : `${ch.price.toLocaleString()} CR`}</div>
+                  <div class="fleet-pill-meta">
+                    <div class="fleet-pill-top">
+                      <span class="fleet-brand">${ch.brand}</span>
+                      <span class="fleet-dot" style="background:${dispCar.bodyConfig.paintColor};"></span>
+                    </div>
+                    <div class="fleet-name">${ch.nameAr}</div>
+                    <div class="fleet-cat">${owned ? ch.categoryAr : `${ch.price.toLocaleString()} CR`}</div>
+                  </div>
                 </button>
               `;
             }).join('')}
@@ -2419,12 +2503,12 @@ function renderUI(): void {
                     <button class="seg-btn ${state.raceDistanceMode === 'standard' ? 'active' : ''}" data-race-dist="standard">قياسي (${trackDef.defaultLaps} لفات)</button>
                     <button class="seg-btn ${state.raceDistanceMode === 'endurance' ? 'active' : ''}" data-race-dist="endurance">تحمّل (${(trackDef.defaultLaps ?? 2) + 1} لفات)</button>
                   </div>`
-                : `<span class="pill race-dist-toggle" style="font-size:11px; color:#fde68a; border-color:rgba(232,198,134,0.35);">🛣️ 4 حارات سريعة · <strong class="ltr">${trackDef.lengthLabel}</strong></span>`
+                : `<span class="pill race-dist-toggle" style="font-size:11px; color:#fde68a; border-color:rgba(232,198,134,0.35);">${uiIcon('layers', 13)} <span>4 حارات سريعة</span> · <strong class="ltr">${trackDef.lengthLabel}</strong></span>`
             }
             <div class="hub-cta-actions">
-              <button id="btn-play-ai" class="btn btn-primary btn-cta-main"><span class="nav-lbl-full">▶ ابدأ السباق (ضد AI)</span><span class="nav-lbl-compact">▶ سباق AI</span></button>
-              <button id="btn-play-freeroam" class="btn btn-freeroam btn-cta-main"><span class="nav-lbl-full">🌍 جولة حرة (عالم مفتوح)</span><span class="nav-lbl-compact">🌍 جولة حرة</span></button>
-              <button id="btn-play-online" class="btn btn-online btn-cta-main"><span class="nav-lbl-full">🌐 سباق أونلاين</span><span class="nav-lbl-compact">🌐 أونلاين</span></button>
+              <button id="btn-play-ai" class="btn btn-primary btn-cta-main">${uiIcon('play', 14)} <span class="nav-lbl-full">سباق الجائزة الكبرى</span><span class="nav-lbl-compact">سباق البطولة</span></button>
+              <button id="btn-play-freeroam" class="btn btn-freeroam btn-cta-main">${uiIcon('compass', 15)} <span class="nav-lbl-full">جولة العالم المفتوح</span><span class="nav-lbl-compact">جولة حرة</span></button>
+              <button id="btn-play-online" class="btn btn-online btn-cta-main">${uiIcon('globe', 15)} <span class="nav-lbl-full">السباق الأونلاين والغرف</span><span class="nav-lbl-compact">أونلاين</span></button>
             </div>
           </div>
         </div>
@@ -2441,9 +2525,9 @@ function renderUI(): void {
               ? 'ملف السائق والتحديات'
               : state.drawerTab === 'settings'
               ? 'إعدادات القيادة والصوت'
-              : 'الجراج والتخصيص'
+              : 'الجراج والتخصيص الهندسي'
           }</strong>
-          <button id="btn-close-drawer" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+          <button id="btn-close-drawer" class="btn btn-ghost btn-sm">${uiIcon('close', 14)} إغلاق</button>
         </div>
         <div class="drawer-tabs tabs-6">
           <button class="drawer-tab ${state.drawerTab === 'builder' ? 'active' : ''}" data-tab="builder">التصميم</button>
@@ -2461,7 +2545,7 @@ function renderUI(): void {
             ? `
           <div class="drawer-footer">
             <button id="btn-save-car" class="btn btn-primary" style="flex:1;" ${state.busy ? 'disabled' : ''}>
-              ${state.busy ? 'جاري الحفظ...' : '💾 حفظ السيارة واعتمادها'}
+              ${state.busy ? 'جاري الحفظ...' : `${uiIcon('save', 15)} حفظ السيارة واعتمادها`}
             </button>
           </div>
         `
@@ -2479,6 +2563,7 @@ function renderUI(): void {
 
   bindHubEvents();
   renderToastOnly();
+  scheduleCarThumbnailHydration();
 }
 
 function escapeHtml(raw: string): string {
@@ -2501,16 +2586,16 @@ function renderFleetGalleryModal(): string {
       <div class="modal-card fleet-gallery-modal">
         <div class="online-hub-head">
           <div>
-            <h3>🚘 معرض أسطول APEX HORIZON (${CHASSIS_LIST.length} سيارة عالمية)</h3>
+            <h3 style="display:flex; align-items:center; gap:8px;">${uiIcon('car', 19)} <span>معرض أسطول APEX HORIZON ثلاثي الأبعاد (${CHASSIS_LIST.length} سيارة)</span></h3>
             <div class="online-hub-sub">
               ${
                 isOwnerAdmin
-                  ? '👑 صلاحيات المالك مفعّلة: جميع الـ 14 سيارة والترقيات والإطارات مفتوحة بالكامل مجاناً'
-                  : `لديك ${ownedCount} من ${CHASSIS_LIST.length} سيارة مفتوحة جاهزة للقيادة والسباق فوراً`
+                  ? 'صلاحيات المالك مفعّلة — جميع السيارات الـ 14 والترقيات والإطارات مفتوحة بالكامل مجاناً'
+                  : `لديك ${ownedCount} من ${CHASSIS_LIST.length} سيارة مفتوحة وجاهزة للقيادة والسباق فوراً`
               }
             </div>
           </div>
-          <button id="btn-close-fleet-gallery" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+          <button id="btn-close-fleet-gallery" class="btn btn-ghost btn-sm">${uiIcon('close', 14)} إغلاق</button>
         </div>
 
         <div class="fleet-filter-bar">
@@ -2522,7 +2607,7 @@ function renderFleetGalleryModal(): string {
           </div>
           ${
             isOwnerAdmin
-              ? `<button id="btn-gallery-open-admin" class="btn btn-admin-crown btn-sm">👑 فتح لوحة الإدارة</button>`
+              ? `<button id="btn-gallery-open-admin" class="btn btn-admin-crown btn-sm">${uiIcon('crown', 14)} فتح لوحة الإدارة</button>`
               : ''
           }
         </div>
@@ -2530,27 +2615,31 @@ function renderFleetGalleryModal(): string {
         <div class="fleet-cards-grid">
           ${filtered
             .map((ch) => {
-              const savedMatch = state.cars.find((c) => c.chassis === ch.id && c.id !== 'starter-valkyrie');
-              const sampleCar = savedMatch || createPresetCarForChassis(ch.id);
+              const sampleCar = getDisplayCarForChassis(ch.id);
               const cStats = computeCarStats(sampleCar);
               const audioProf = getEngineAudioProfileForChassis(ch.id);
               const owned = ownsPart(`chassis:${ch.id}`, ch.price);
               const isCurrent = state.activeCar.chassis === ch.id;
               return `
                 <div class="fleet-gallery-card ${isCurrent ? 'active' : ''}" style="--car-accent:${ch.defaultAccent};">
-                  <div class="fleet-card-swatch-bar" style="background:linear-gradient(90deg, ${ch.defaultPaint}, ${ch.defaultAccent});"></div>
+                  <div class="fleet-card-3d-viewport">
+                    ${renderCar3DThumbImg(ch.id, `${ch.brand} ${ch.nameEn}`)}
+                    <div class="fleet-card-3d-badges">
+                      <span class="ltr fleet-card-drive-pill">${ch.drivetrain}</span>
+                      <span class="tier-badge" style="background:${getTierColor(cStats.tier)};">${cStats.tier} ${cStats.pi}</span>
+                    </div>
+                  </div>
                   <div class="fleet-card-top">
                     <div>
-                      <div class="ltr fleet-card-brand">${ch.brand} · ${ch.drivetrain}</div>
+                      <div class="ltr fleet-card-brand">${ch.brand}</div>
                       <h4 class="fleet-card-title">${ch.nameAr}</h4>
                       <div class="ltr fleet-card-en">${ch.nameEn}</div>
                     </div>
-                    <span class="tier-badge" style="background:${getTierColor(cStats.tier)};">${cStats.tier} ${cStats.pi}</span>
                   </div>
 
                   <div class="fleet-card-specs">
-                    <span>🏎️ ${ch.categoryAr}</span>
-                    <span>🔊 ${audioProf.labelAr}</span>
+                    <span>${uiIcon('car', 12)} ${ch.categoryAr}</span>
+                    <span>${uiIcon('soundOn', 12)} ${audioProf.labelAr}</span>
                   </div>
 
                   <div class="fleet-card-mini-bars">
@@ -2561,15 +2650,15 @@ function renderFleetGalleryModal(): string {
 
                   <div class="fleet-card-footer">
                     <span class="fleet-status-tag ${owned ? 'owned' : 'locked'}">
-                      ${isOwnerAdmin ? '👑 مفتوحة (Owner)' : owned ? '✅ مفتوحة جاهزة' : `🔒 ${ch.price.toLocaleString()} CR`}
+                      ${isOwnerAdmin ? `${uiIcon('crown', 12)} مفتوحة (Owner)` : owned ? `${uiIcon('check', 12)} مفتوحة جاهزة` : `${uiIcon('lock', 12)} ${ch.price.toLocaleString()} CR`}
                     </span>
                     <div class="fleet-card-btns">
                       <button class="btn btn-sm ${isCurrent ? 'btn-ghost' : 'btn-online'}" data-gallery-pick="${ch.id}">
-                        ${isCurrent ? '✓ المختارة' : owned ? '🚘 اختيار' : '👁️ معاينة'}
+                        ${isCurrent ? `${uiIcon('check', 13)} المختارة` : owned ? `${uiIcon('car', 13)} اختيار` : `${uiIcon('eye', 13)} معاينة 3D`}
                       </button>
                       ${
                         owned
-                          ? `<button class="btn btn-sm btn-primary" data-gallery-race="${ch.id}" title="انطلق للسباق فوراً بهذه السيارة">🏁 سباق</button>`
+                          ? `<button class="btn btn-sm btn-primary" data-gallery-race="${ch.id}" title="انطلق للسباق فوراً بهذه السيارة">${uiIcon('play', 12)} سباق</button>`
                           : ''
                       }
                     </div>
@@ -2595,15 +2684,15 @@ function renderAdminConsoleModal(): string {
       <div class="modal-card admin-console-modal">
         <div class="online-hub-head">
           <div>
-            <h3>👑 لوحة الإدارة الشاملة — Owner Admin Console</h3>
+            <h3 style="display:flex; align-items:center; gap:8px;">${uiIcon('crown', 19)} <span>لوحة الإدارة الشاملة — Owner Admin Console</span></h3>
             <div class="online-hub-sub">
               المالك المعتمد: <strong class="ltr" style="color:#fde68a;">${escapeHtml(state.user?.email || OWNER_ADMIN_EMAIL)}</strong>
               · قاعدة البيانات: <span class="ltr" style="color:#86efac;">${escapeHtml(ov?.stats.databaseId || 'apex-horizon-v7-staging-db')}</span>
             </div>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
-            <button id="btn-admin-refresh" class="btn btn-ghost btn-sm" ${state.adminLoading ? 'disabled' : ''}>${state.adminLoading ? '⏳ تحديث...' : '🔄 تحديث مباشر'}</button>
-            <button id="btn-close-admin" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+            <button id="btn-admin-refresh" class="btn btn-ghost btn-sm" ${state.adminLoading ? 'disabled' : ''}>${uiIcon('refresh', 14)} ${state.adminLoading ? 'تحديث...' : 'تحديث مباشر'}</button>
+            <button id="btn-close-admin" class="btn btn-ghost btn-sm">${uiIcon('close', 14)} إغلاق</button>
           </div>
         </div>
 
@@ -2627,10 +2716,10 @@ function renderAdminConsoleModal(): string {
         </div>
 
         <div class="admin-tabs-bar">
-          <button class="seg-btn ${state.adminSection === 'fleet' ? 'active' : ''}" data-admin-sec="fleet">🏎️ تحكم الأسطول والترقية</button>
-          <button class="seg-btn ${state.adminSection === 'players' ? 'active' : ''}" data-admin-sec="players">👥 اللاعبون والأرصدة (${ov?.players.length ?? 0})</button>
-          <button class="seg-btn ${state.adminSection === 'rooms' ? 'active' : ''}" data-admin-sec="rooms">🌐 الغرف المباشرة (${ov?.activeRooms.length ?? 0})</button>
-          <button class="seg-btn ${state.adminSection === 'leaderboard' ? 'active' : ''}" data-admin-sec="leaderboard">🏆 المتصدرون والسجل</button>
+          <button class="seg-btn ${state.adminSection === 'fleet' ? 'active' : ''}" data-admin-sec="fleet">${uiIcon('car', 14)} تحكم الأسطول والترقية</button>
+          <button class="seg-btn ${state.adminSection === 'players' ? 'active' : ''}" data-admin-sec="players">${uiIcon('users', 14)} اللاعبون والأرصدة (${ov?.players.length ?? 0})</button>
+          <button class="seg-btn ${state.adminSection === 'rooms' ? 'active' : ''}" data-admin-sec="rooms">${uiIcon('globe', 14)} الغرف المباشرة (${ov?.activeRooms.length ?? 0})</button>
+          <button class="seg-btn ${state.adminSection === 'leaderboard' ? 'active' : ''}" data-admin-sec="leaderboard">${uiIcon('trophy', 14)} المتصدرون والسجل</button>
         </div>
 
         <div class="admin-section-body">
@@ -2640,37 +2729,37 @@ function renderAdminConsoleModal(): string {
             <div class="admin-panel-box">
               <div class="admin-box-head">
                 <div>
-                  <strong>🚘 السيارة المختارة حالياً: ${activeChassis.brand} · ${activeChassis.nameAr}</strong>
+                  <strong>${uiIcon('car', 15)} السيارة المختارة حالياً: ${activeChassis.brand} · ${activeChassis.nameAr}</strong>
                   <div style="font-size:11.5px; color:var(--text-dim);">التصنيف الحالي: <span class="ltr" style="color:${getTierColor(activeStats.tier)}; font-weight:800;">${activeStats.tier} ${activeStats.pi}</span> · الإطار: <span class="ltr">${state.activeCar.tireId}</span></div>
                 </div>
-                <button id="btn-admin-open-gallery" class="btn btn-online btn-sm">🚘 استعراض الـ 14 سيارة</button>
+                <button id="btn-admin-open-gallery" class="btn btn-online btn-sm">${uiIcon('grid', 14)} استعراض الـ 14 سيارة</button>
               </div>
               <div class="admin-action-grid">
-                <button id="btn-admin-max-car" class="btn btn-primary">⚡ ترقية السيارة الحالية MAX (Lv.5 + إطارات Hyper Slicks)</button>
-                <button id="btn-admin-stock-car" class="btn btn-ghost">🔧 إعادة السيارة الحالية لضبط المصنع (Stock Lv.0)</button>
+                <button id="btn-admin-max-car" class="btn btn-primary">${uiIcon('bolt', 14)} ترقية السيارة الحالية MAX (Lv.5 + إطارات Hyper Slicks)</button>
+                <button id="btn-admin-stock-car" class="btn btn-ghost">${uiIcon('wrench', 14)} إعادة السيارة الحالية لضبط المصنع (Stock Lv.0)</button>
               </div>
             </div>
 
             <div class="admin-panel-box">
               <div class="admin-box-head">
                 <div>
-                  <strong>🏆 إدارة أسطول المالك السحابي (${savedChassisCount} / ${CHASSIS_LIST.length} طراز محفوظ في جراجك)</strong>
+                  <strong>${uiIcon('trophy', 15)} إدارة أسطول المالك السحابي (${savedChassisCount} / ${CHASSIS_LIST.length} طراز محفوظ في جراجك)</strong>
                   <div style="font-size:11.5px; color:var(--text-dim);">توليد وحفظ جميع السيارات الـ 14 من الـ 11 شركة في حسابك بضغطة واحدة</div>
                 </div>
               </div>
               <div class="admin-action-grid">
-                <button id="btn-admin-spawn-max-fleet" class="btn btn-admin-crown" ${state.adminLoading ? 'disabled' : ''}>🔥 توليد وحفظ الـ 14 سيارة بأقصى ترقية (MAX S/X-Tier)</button>
-                <button id="btn-admin-spawn-stock-fleet" class="btn btn-online" ${state.adminLoading ? 'disabled' : ''}>🚘 توليد وحفظ الـ 14 سيارة بمواصفات المصنع (Stock)</button>
+                <button id="btn-admin-spawn-max-fleet" class="btn btn-admin-crown" ${state.adminLoading ? 'disabled' : ''}>${uiIcon('bolt', 14)} توليد وحفظ الـ 14 سيارة بأقصى ترقية (MAX S/X-Tier)</button>
+                <button id="btn-admin-spawn-stock-fleet" class="btn btn-online" ${state.adminLoading ? 'disabled' : ''}>${uiIcon('car', 14)} توليد وحفظ الـ 14 سيارة بمواصفات المصنع (Stock)</button>
               </div>
             </div>
 
             <div class="admin-panel-box">
               <div class="admin-box-head">
                 <div>
-                  <strong>💰 الخزينة الإدارية والموارد</strong>
+                  <strong>${uiIcon('spark', 15)} الخزينة الإدارية والموارد</strong>
                   <div style="font-size:11.5px; color:var(--text-dim);">رصيدك الحالي: <strong class="ltr" style="color:#fde68a;">${getCredits().toLocaleString()} CR</strong> · المستوى: <strong class="ltr">Lv.${state.profile?.level ?? 99}</strong> (جميع المشتريات والترقيات بـ 0 CR تلقائياً)</div>
                 </div>
-                <button id="btn-admin-topup-self" class="btn btn-primary btn-sm">💎 شحن 99,999,999 CR + فتح الكل</button>
+                <button id="btn-admin-topup-self" class="btn btn-primary btn-sm">${uiIcon('crown', 14)} شحن 99,999,999 CR + فتح الكل</button>
               </div>
             </div>
           `
@@ -2689,7 +2778,7 @@ function renderAdminConsoleModal(): string {
                     <div class="admin-row-card">
                       <div class="admin-row-info">
                         <div>
-                          <strong>${p.isAdmin ? '👑 ' : '👤 '}${escapeHtml(p.displayName)}</strong>
+                          <strong>${p.isAdmin ? uiIcon('crown', 13) : uiIcon('driver', 13)} ${escapeHtml(p.displayName)}</strong>
                           ${p.email ? `<span class="ltr" style="font-size:11px; color:#93c5fd;"> · ${escapeHtml(p.email)}</span>` : ''}
                         </div>
                         <div class="ltr" style="font-size:11px; color:var(--text-dim);">
@@ -2700,7 +2789,7 @@ function renderAdminConsoleModal(): string {
                         <button class="btn btn-ghost btn-sm" data-admin-grant="${p.uid}" data-delta="100000">+100K CR</button>
                         <button class="btn btn-online btn-sm" data-admin-grant="${p.uid}" data-delta="1000000">+1M CR</button>
                         <button class="btn btn-ghost btn-sm" data-admin-grant="${p.uid}" data-level="99">Lv.99</button>
-                        <button class="btn btn-primary btn-sm" data-admin-grant="${p.uid}" data-unlock="1">🔓 فتح كل السيارات</button>
+                        <button class="btn btn-primary btn-sm" data-admin-grant="${p.uid}" data-unlock="1">${uiIcon('unlock', 13)} فتح كل السيارات</button>
                       </div>
                     </div>
                   `
@@ -2725,7 +2814,7 @@ function renderAdminConsoleModal(): string {
                     <div class="admin-row-card">
                       <div class="admin-row-info">
                         <div>
-                          <strong>${r.isPrivate ? `🔑 روم خاص [${r.roomCode || '—'}]` : '🌐 غرفة بحث عالمية PUBG'}</strong>
+                          <strong>${r.isPrivate ? `${uiIcon('key', 13)} غرفة خاصة [${r.roomCode || '—'}]` : `${uiIcon('globe', 13)} غرفة سباق عالمية`}</strong>
                           <span style="font-size:11.5px; color:#fde68a;"> · ${getTrackDef(r.trackId).nameAr}</span>
                         </div>
                         <div style="font-size:11px; color:var(--text-dim);">
@@ -2735,10 +2824,10 @@ function renderAdminConsoleModal(): string {
                       <div class="admin-row-actions">
                         ${
                           r.state === 'waiting'
-                            ? `<button class="btn btn-primary btn-sm" data-admin-room-act="force_start" data-room-id="${r.id}">▶ بدء فوري</button>`
+                            ? `<button class="btn btn-primary btn-sm" data-admin-room-act="force_start" data-room-id="${r.id}">${uiIcon('play', 12)} بدء فوري</button>`
                             : ''
                         }
-                        <button class="btn btn-ghost btn-sm" style="color:#fca5a5;" data-admin-room-act="close_room" data-room-id="${r.id}">✕ إغلاق الغرفة</button>
+                        <button class="btn btn-ghost btn-sm" style="color:#fca5a5;" data-admin-room-act="close_room" data-room-id="${r.id}">${uiIcon('close', 13)} إغلاق الغرفة</button>
                       </div>
                     </div>
                   `
@@ -2772,7 +2861,7 @@ function renderAdminConsoleModal(): string {
                         </div>
                       </div>
                       <div class="admin-row-actions">
-                        <button class="btn btn-ghost btn-sm" style="color:#fca5a5;" data-admin-del-lb="${row.id}">🗑️ حذف</button>
+                        <button class="btn btn-ghost btn-sm" style="color:#fca5a5;" data-admin-del-lb="${row.id}">${uiIcon('trash', 13)} حذف</button>
                       </div>
                     </div>
                   `
@@ -2824,15 +2913,15 @@ function renderOnlineLobbyModal(): string {
         <div class="modal-card online-hub-modal">
           <div class="online-hub-head">
             <div>
-              <h3>🌐 السباق العالمي ورومات الأصدقاء</h3>
-              <div class="online-hub-sub">تنافس عالمياً بأسلوب PUBG أو أنشئ غرفة خاصة بكود 4 أرقام وشاركها عبر واتساب</div>
+              <h3 style="display:flex; align-items:center; gap:8px;">${uiIcon('globe', 19)} <span>السباق العالمي وغرف الأصدقاء</span></h3>
+              <div class="online-hub-sub">انضم لسباقات عالمية مباشرة أو أنشئ غرفة خاصة بكود 4 أرقام وشاركها عبر واتساب</div>
             </div>
-            <button id="btn-lobby-cancel" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+            <button id="btn-lobby-cancel" class="btn btn-ghost btn-sm">${uiIcon('close', 14)} إغلاق</button>
           </div>
 
           <div class="online-driver-bar">
             <div class="online-driver-field">
-              <label for="input-driver-nickname">👤 اسم السائق في السباق</label>
+              <label for="input-driver-nickname">${uiIcon('driver', 13)} اسم السائق في السباق</label>
               <input
                 id="input-driver-nickname"
                 class="online-text-input"
@@ -2844,36 +2933,36 @@ function renderOnlineLobbyModal(): string {
             </div>
             <div class="online-driver-meta">
               <span class="online-car-chip">
-                🚘 <strong>${activeChassis.brand} · ${activeChassis.nameAr}</strong>
+                ${uiIcon('car', 14)} <strong>${activeChassis.brand} · ${activeChassis.nameAr}</strong>
                 <span class="ltr" style="color:${getTierColor(activeStats.tier)}">${activeStats.tier}${activeStats.pi}</span>
               </span>
               ${
                 state.user
-                  ? `<span class="online-auth-chip ok">✅ حساب Google متصل (حفظ سحابي)</span>`
-                  : `<button id="btn-online-google-signin" class="online-auth-chip guest" title="اختياري لحفظ المكافآت سحابياً">⚡ دخول فوري كضيف · ربط Google؟</button>`
+                  ? `<span class="online-auth-chip ok">${uiIcon('check', 13)} حساب Google متصل (حفظ سحابي)</span>`
+                  : `<button id="btn-online-google-signin" class="online-auth-chip guest" title="اختياري لحفظ المكافآت سحابياً">${uiIcon('bolt', 13)} دخول فوري كضيف · ربط Google؟</button>`
               }
             </div>
           </div>
 
           <div class="online-cards-grid">
             <div class="online-mode-card pubg">
-              <div class="online-mode-badge">🔥 أسلوب PUBG · 8 متسابقين</div>
+              <div class="online-mode-badge">${uiIcon('globe', 13)} شبكة انطلاق · 8 متسابقين</div>
               <h4>سباق عالمي سريع (${selectedTrackDef.nameAr})</h4>
-              <p>بحث ذكي لمدة 8 ثوانٍ عن لاعبين حقيقيين من فئة سيارتك (<strong class="ltr">${activeStats.tier} ${activeStats.pi}</strong>) مع إكمال المقاعد الشاغرة تلقائياً بـ AI متكافئ.</p>
-              <button id="btn-online-pubg" class="btn btn-primary" style="width:100%;">🌐 ابحث عن سباق عالمي الآن</button>
+              <p>بحث مباشر لمدة 8 ثوانٍ عن متسابقين متصلين من فئة سيارتك (<strong class="ltr">${activeStats.tier} ${activeStats.pi}</strong>) مع إكمال شبكة الانطلاق تلقائياً لـ 8 سيارات بنفس الفئة.</p>
+              <button id="btn-online-pubg" class="btn btn-primary" style="width:100%;">${uiIcon('globe', 14)} ابحث عن سباق عالمي الآن</button>
             </div>
 
             <div class="online-mode-card private">
-              <div class="online-mode-badge gold">🔑 كود 4 أرقام + رابط واتساب</div>
-              <h4>إنشاء روم خاص مع الأصدقاء</h4>
-              <p>أنشئ غرفة خاصة وتحكّم في اختيار الخريطة وإضافة سيارات AI، ثم أرسل الكود أو رابط الدخول الفوري لأصدقائك.</p>
-              <button id="btn-online-create-room" class="btn btn-online" style="width:100%;">✨ إنشاء روم خاص جديد</button>
+              <div class="online-mode-badge gold">${uiIcon('key', 13)} كود 4 أرقام + دعوة مباشرة</div>
+              <h4>إنشاء غرفة خاصة مع الأصدقاء</h4>
+              <p>أنشئ غرفة سباق خاصة وتحكّم في اختيار الحلبة ونظام المقاعد، ثم أرسل الكود أو رابط الدخول الفوري لأصدقائك.</p>
+              <button id="btn-online-create-room" class="btn btn-online" style="width:100%;">${uiIcon('spark', 14)} إنشاء غرفة خاصة جديدة</button>
             </div>
           </div>
 
           <div class="online-join-box">
             <div class="online-join-info">
-              <strong>📲 لديك كود روم من صديق؟</strong>
+              <strong>${uiIcon('key', 14)} لديك كود غرفة من صديق؟</strong>
               <span>أدخل الكود المكون من 4 أرقام للانضمام فوراً بدون انتظار</span>
             </div>
             <div class="online-join-controls">
@@ -2887,7 +2976,7 @@ function renderOnlineLobbyModal(): string {
                 value="${escapeHtml(state.lobbyJoinCodeDraft)}"
                 placeholder="0000"
               />
-              <button id="btn-online-join-room" class="btn btn-primary">🚀 دخول الروم</button>
+              <button id="btn-online-join-room" class="btn btn-primary">${uiIcon('play', 13)} دخول الغرفة</button>
             </div>
           </div>
         </div>
@@ -2905,7 +2994,7 @@ function renderOnlineLobbyModal(): string {
         <div class="modal-card online-hub-modal">
           <div class="online-hub-head">
             <div>
-              <h3>🔑 غرفة سباق الأصدقاء الخاصة</h3>
+              <h3 style="display:flex; align-items:center; gap:8px;">${uiIcon('key', 18)} <span>غرفة سباق الأصدقاء الخاصة</span></h3>
               <div class="online-hub-sub">الحلبة المختارة: <strong>${roomTrackDef.nameAr}</strong> (<span class="ltr">${roomTrackDef.lengthLabel}</span>)</div>
             </div>
             <button id="btn-lobby-back" class="btn btn-ghost btn-sm">← رجوع</button>
@@ -2917,20 +3006,20 @@ function renderOnlineLobbyModal(): string {
               <div class="room-code-digits ltr" id="room-code-display">${codeDisplay}</div>
             </div>
             <div class="room-share-actions">
-              <button id="btn-copy-room-link" class="btn btn-ghost btn-sm" ${!state.lobbyRoomCode ? 'disabled' : ''}>📋 نسخ الرابط والكود</button>
+              <button id="btn-copy-room-link" class="btn btn-ghost btn-sm" ${!state.lobbyRoomCode ? 'disabled' : ''}>${uiIcon('copy', 13)} نسخ الرابط والكود</button>
               <a
                 id="btn-whatsapp-room-link"
                 class="btn btn-whatsapp btn-sm"
                 href="${waHref}"
                 target="_blank"
                 rel="noopener noreferrer"
-              >💬 دعوة عبر واتساب</a>
+              >${uiIcon('share', 13)} دعوة عبر واتساب</a>
             </div>
           </div>
 
           <div class="room-host-settings">
             <div class="room-setting-block">
-              <span class="room-setting-title">🗺️ اختيار حلبة السباق ${isHost ? '(مؤسس الغرفة)' : '(يحددها المؤسس)'}</span>
+              <span class="room-setting-title">${uiIcon('map', 13)} اختيار حلبة السباق ${isHost ? '(مؤسس الغرفة)' : '(يحددها المؤسس)'}</span>
               <div class="room-track-pills">
                 ${TRACKS.map(
                   (t) => `
@@ -2945,20 +3034,20 @@ function renderOnlineLobbyModal(): string {
             </div>
 
             <div class="room-setting-block">
-              <span class="room-setting-title">🤖 نظام المقاعد الشاغرة</span>
+              <span class="room-setting-title">${uiIcon('car', 13)} نظام شبكة الانطلاق</span>
               <div class="seg-group" style="width:100%;">
                 <button
                   class="seg-btn ${state.lobbyAiFillEnabled ? 'active' : ''}"
                   style="flex:1;"
                   data-room-aifill="on"
                   ${!isHost ? 'disabled' : ''}
-                >إكمال بـ AI (8 سيارات)</button>
+                >شبكة كاملة (8 سيارات)</button>
                 <button
                   class="seg-btn ${!state.lobbyAiFillEnabled ? 'active' : ''}"
                   style="flex:1;"
                   data-room-aifill="off"
                   ${!isHost ? 'disabled' : ''}
-                >أصدقاء فقط (بدون AI)</button>
+                >الأصدقاء المتصلون فقط</button>
               </div>
             </div>
           </div>
@@ -2970,7 +3059,7 @@ function renderOnlineLobbyModal(): string {
                 const meCls = p.uid === myUid ? 'me' : '';
                 return `
                   <div class="table-row ${meCls}">
-                    <span>${p.isHost ? '👑' : '👤'} <strong>${escapeHtml(p.displayName)}</strong> ${
+                    <span>${p.isHost ? uiIcon('crown', 13) : uiIcon('driver', 13)} <strong>${escapeHtml(p.displayName)}</strong> ${
                       pCh ? `<small style="color:var(--text-dim);">· ${pCh.brand} ${pCh.nameAr}</small>` : ''
                     }</span>
                     <span class="ltr" style="color:${getTierColor(p.tier as CarBuild['tier'])}">${p.tier}${p.pi}</span>
@@ -2982,7 +3071,7 @@ function renderOnlineLobbyModal(): string {
               state.lobbyAiFill > 0
                 ? `
               <div class="table-row">
-                <span>🤖 متسابقو AI متوازنون لتكملة الشبكة</span>
+                <span>${uiIcon('car', 13)} متسابقو الحلبة (نفس الفئة)</span>
                 <span class="ltr">× ${state.lobbyAiFill}</span>
               </div>
             `
@@ -2993,8 +3082,8 @@ function renderOnlineLobbyModal(): string {
           <div style="display:flex; gap:8px; align-items:center;">
             ${
               isHost
-                ? `<button id="btn-lobby-go" class="btn btn-primary" style="flex:1.4;">🏁 ابدأ السباق الآن (${totalCars} سيارات)</button>`
-                : `<div class="room-waiting-host" style="flex:1.4;">⏳ بانتظار مؤسس الغرفة لبدء السباق...</div>`
+                ? `<button id="btn-lobby-go" class="btn btn-primary" style="flex:1.4;">${uiIcon('flag', 14)} ابدأ السباق الآن (${totalCars} سيارات)</button>`
+                : `<div class="room-waiting-host" style="flex:1.4;">بانتظار مؤسس الغرفة لبدء السباق...</div>`
             }
             <button id="btn-lobby-cancel" class="btn btn-ghost" style="flex:0.8;">خروج</button>
           </div>
@@ -3007,12 +3096,12 @@ function renderOnlineLobbyModal(): string {
     <div class="modal-backdrop">
       <div class="modal-card online-hub-modal">
         <div class="online-hub-head">
-          <h3>🌐 البحث العالمي السريع (<span class="ltr" style="color:${getTierColor(state.lobbyTier as CarBuild['tier'])}">${state.lobbyTier} ${state.lobbyAvgPi}</span>)</h3>
+          <h3 style="display:flex; align-items:center; gap:8px;">${uiIcon('globe', 18)} <span>البحث العالمي السريع (<span class="ltr" style="color:${getTierColor(state.lobbyTier as CarBuild['tier'])}">${state.lobbyTier} ${state.lobbyAvgPi}</span>)</span></h3>
           <button id="btn-lobby-back" class="btn btn-ghost btn-sm">← رجوع</button>
         </div>
-        <div style="font-size:12px; color:var(--text-dim);">نجمع اللاعبين المتصلين على حلبة <strong>${roomTrackDef.nameAr}</strong> بتصنيف متقارب (±110 PI)، وتُستكمل المقاعد المتبقية تلقائياً بـ AI متكافئ.</div>
+        <div style="font-size:12px; color:var(--text-dim);">نجمع السائقين المتصلين على حلبة <strong>${roomTrackDef.nameAr}</strong> بتصنيف متقارب (±110 PI)، وتُستكمل المقاعد المتبقية تلقائياً لـ 8 سيارات بنفس الفئة.</div>
         <div style="font-size:11px; color:#fde68a; background:rgba(232,198,134,0.12); border:1px solid rgba(232,198,134,0.35); padding:6px 10px; border-radius:9px;">
-          ⚖️ قواعد تنافسية موحّدة: نمط الاستجابة <strong>SPORT</strong> ومساعدات الثبات القياسية (ABS / TCS / ESC) مفعّلة لجميع المتسابقين لضمان العدالة.
+          ${uiIcon('shield', 13)} قواعد تنافسية موحّدة: نمط الاستجابة <strong>SPORT</strong> ومساعدات الثبات القياسية (ABS / TCS / ESC) مفعّلة لجميع المتسابقين.
         </div>
         <div class="online-roster-list">
           ${state.lobbyPlayers
@@ -3020,7 +3109,7 @@ function renderOnlineLobbyModal(): string {
               const pCh = p.chassis ? getChassisDef(p.chassis) : null;
               return `
                 <div class="table-row ${p.uid === myUid ? 'me' : ''}">
-                  <span>👤 <strong>${escapeHtml(p.displayName)}</strong> ${
+                  <span>${uiIcon('driver', 13)} <strong>${escapeHtml(p.displayName)}</strong> ${
                     pCh ? `<small style="color:var(--text-dim);">· ${pCh.brand} ${pCh.nameAr}</small>` : ''
                   }</span>
                   <span class="ltr" style="color:${getTierColor(p.tier as CarBuild['tier'])}">${p.tier}${p.pi}</span>
@@ -3029,7 +3118,7 @@ function renderOnlineLobbyModal(): string {
             })
             .join('')}
           <div class="table-row">
-            <span>🤖 متسابقو AI متوازنون</span>
+            <span>${uiIcon('car', 13)} متسابقو الحلبة (نفس الفئة)</span>
             <span class="ltr">× ${state.lobbyAiFill}</span>
           </div>
         </div>
@@ -3037,7 +3126,7 @@ function renderOnlineLobbyModal(): string {
           الانطلاق خلال ${state.lobbyCountdownS}s
         </div>
         <div style="display:flex; gap:8px;">
-          <button id="btn-lobby-go" class="btn btn-primary" style="flex:1;">انطلق الآن</button>
+          <button id="btn-lobby-go" class="btn btn-primary" style="flex:1;">${uiIcon('play', 13)} انطلق الآن</button>
           <button id="btn-lobby-cancel" class="btn btn-ghost" style="flex:1;">إلغاء</button>
         </div>
       </div>
@@ -3068,7 +3157,7 @@ function bindRaceEvents(): void {
       saveDriverSettings(state.settings);
       const btn = document.getElementById('btn-drift-mode');
       if (btn) {
-        btn.textContent = FEEL_PROFILE_BADGE_AR[nextFeel];
+        btn.innerHTML = `${uiIcon('sliders', 13)} <span>${FEEL_PROFILE_BADGE_AR[nextFeel]}</span>`;
         btn.className = `btn btn-feel-mode ${nextFeel} btn-sm`;
       }
     }
@@ -3088,7 +3177,7 @@ function bindRaceEvents(): void {
     if (mode) {
       const btn = document.getElementById('btn-cam');
       if (btn) {
-        btn.innerHTML = `<span class="nav-lbl-full">كاميرا: ${CAMERA_MODE_LABELS[mode]} (C)</span><span class="nav-lbl-compact">🎥</span>`;
+        btn.innerHTML = `${uiIcon('camera', 14)} <span class="nav-lbl-full">${CAMERA_MODE_LABELS[mode]} (C)</span>`;
       }
     }
   });
@@ -3100,15 +3189,19 @@ function bindRaceEvents(): void {
       s.mobileSteerMode = nextMode;
     });
     const labels: Record<MobileSteerMode, string> = {
-      wheel: '🛞 الدركسيون الافتراضي',
-      buttons: '◀▶ أزرار التوجيه',
-      tilt: '📱 التوجيه بإمالة الهاتف'
+      wheel: 'الدركسيون الافتراضي',
+      buttons: 'أزرار التوجيه',
+      tilt: 'التوجيه بإمالة الهاتف'
     };
     showToast(`تحكم الموبايل: ${labels[nextMode]}`);
   });
   document.getElementById('btn-mute')?.addEventListener('click', () => {
-    audio.setMuted(!audio.isMuted());
-    renderUI();
+    const nextMuted = !audio.isMuted();
+    audio.setMuted(nextMuted);
+    const btn = document.getElementById('btn-mute');
+    if (btn) {
+      btn.innerHTML = uiIcon(nextMuted ? 'soundOff' : 'soundOn', 15);
+    }
   });
   document.getElementById('btn-race-again')?.addEventListener('click', startQuickAIRace);
   document.getElementById('btn-back-hub')?.addEventListener('click', exitRaceToHub);
@@ -3393,7 +3486,7 @@ function bindHubEvents(): void {
       updateSettings((s) => {
         s.feelProfile = id;
       });
-      showToast(`⚙️ نمط القيادة: ${DRIVING_FEEL_PROFILES[id].nameAr}`);
+      showToast(`نمط القيادة: ${DRIVING_FEEL_PROFILES[id].nameAr}`);
     });
   });
 

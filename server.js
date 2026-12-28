@@ -101,8 +101,29 @@ const STARTER_PARTS = [
   'diffuser:extreme',
   'rim:five_spoke'
 ];
+const ALL_CATALOG_TIRES = Object.keys(TIRE_MAP);
+const ALL_CATALOG_PARTS = [
+  ...Object.keys(CHASSIS_MAP).map((id) => `chassis:${id}`),
+  ...Object.keys(FINISH_MAP).map((id) => `finish:${id}`),
+  ...Object.keys(SPOILER_MAP).map((id) => `spoiler:${id}`),
+  ...Object.keys(SPLITTER_MAP).map((id) => `splitter:${id}`),
+  ...Object.keys(DIFFUSER_MAP).map((id) => `diffuser:${id}`),
+  ...Object.keys(RIM_MAP).map((id) => `rim:${id}`)
+];
+const OWNER_ADMIN_EMAILS = new Set(
+  ['ahmed.elgarhy10@gmail.com', ...(process.env.ADMIN_EMAILS || '').split(',')]
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+const ADMIN_MIN_CREDITS = 99999999;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const MAX_CARS_PER_USER = 20;
+const ADMIN_MAX_CARS = 60;
+
+function isOwnerAdminEmail(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  return clean.length > 0 && OWNER_ADMIN_EMAILS.has(clean);
+}
 
 function getTierFromPI(pi) {
   if (pi >= 900) return 'X';
@@ -254,8 +275,12 @@ function serializeCarDoc(id, d) {
 }
 
 function serializeProfileDoc(d) {
+  const adminFlag = Boolean(d.isAdmin || isOwnerAdminEmail(d.email));
   return {
     uid: d.uid,
+    email: d.email || '',
+    isAdmin: adminFlag,
+    role: adminFlag ? 'owner_admin' : (d.role || 'driver'),
     displayName: d.displayName,
     credits: d.credits,
     xp: d.xp,
@@ -290,6 +315,10 @@ function createRaceSession({ uid, trackId, carId, pi, tier, isOnline, opponentsC
   return session;
 }
 
+function isRequestOwnerAdmin(req) {
+  return Boolean(req.user?.email_verified !== false && isOwnerAdminEmail(req.user?.email));
+}
+
 // Auth middleware verifying Firebase ID token on all mutating API routes
 async function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization || '';
@@ -305,10 +334,17 @@ async function requireAuth(req, res, next) {
   }
 }
 
+function requireAdmin(req, res, next) {
+  if (!isRequestOwnerAdmin(req)) {
+    return res.status(403).json({ error: 'هذه الصلاحية مخصصة لمالك اللعبة فقط (Owner Admin).' });
+  }
+  return next();
+}
+
 const app = express();
 const distDir = path.join(__dirname, 'dist');
 
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '512kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -318,10 +354,12 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Bootstrap or fetch player's profile and cars
+// Bootstrap or fetch player's profile and cars (auto-elevates Owner Admin ahmed.elgarhy10@gmail.com!)
 app.get('/api/bootstrap', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
+    const userEmail = String(req.user.email || '').trim().toLowerCase();
+    const isAdmin = isRequestOwnerAdmin(req);
     const profileRef = adminDb.collection('profiles').doc(uid);
     let profileSnap = await profileRef.get();
     let profileData;
@@ -329,13 +367,16 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
     if (!profileSnap.exists) {
       profileData = {
         uid,
+        email: userEmail,
+        isAdmin,
+        role: isAdmin ? 'owner_admin' : 'driver',
         displayName: sanitizeDisplayName(req.user.name),
-        credits: 12000,
-        xp: 0,
-        level: 1,
+        credits: isAdmin ? ADMIN_MIN_CREDITS : 12000,
+        xp: isAdmin ? 250000 : 0,
+        level: isAdmin ? 99 : 1,
         activeCarId: '',
-        ownedTires: ['street_eco'],
-        ownedParts: [...STARTER_PARTS],
+        ownedTires: isAdmin ? [...ALL_CATALOG_TIRES] : ['street_eco'],
+        ownedParts: isAdmin ? [...ALL_CATALOG_PARTS] : [...STARTER_PARTS],
         racesCompleted: 0,
         wins: 0,
         bestSkillChain: 0,
@@ -345,9 +386,47 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       await profileRef.set(profileData);
     } else {
       profileData = profileSnap.data();
+      const patch = {};
+      if (userEmail && profileData.email !== userEmail) {
+        patch.email = userEmail;
+        profileData.email = userEmail;
+      }
+      if (isAdmin) {
+        const mergedTires = [...new Set([...(Array.isArray(profileData.ownedTires) ? profileData.ownedTires : []), ...ALL_CATALOG_TIRES])];
+        const mergedParts = [...new Set([...(Array.isArray(profileData.ownedParts) ? profileData.ownedParts : []), ...ALL_CATALOG_PARTS])];
+        if (!profileData.isAdmin || profileData.role !== 'owner_admin') {
+          patch.isAdmin = true;
+          patch.role = 'owner_admin';
+          profileData.isAdmin = true;
+          profileData.role = 'owner_admin';
+        }
+        if (Number(profileData.credits || 0) < ADMIN_MIN_CREDITS) {
+          patch.credits = ADMIN_MIN_CREDITS;
+          profileData.credits = ADMIN_MIN_CREDITS;
+        }
+        if (Number(profileData.level || 1) < 99 || Number(profileData.xp || 0) < 250000) {
+          patch.level = Math.max(99, Number(profileData.level || 1));
+          patch.xp = Math.max(250000, Number(profileData.xp || 0));
+          profileData.level = patch.level;
+          profileData.xp = patch.xp;
+        }
+        if (mergedTires.length !== (profileData.ownedTires?.length || 0)) {
+          patch.ownedTires = mergedTires;
+          profileData.ownedTires = mergedTires;
+        }
+        if (mergedParts.length !== (profileData.ownedParts?.length || 0)) {
+          patch.ownedParts = mergedParts;
+          profileData.ownedParts = mergedParts;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        patch.updatedAt = FieldValue.serverTimestamp();
+        await profileRef.update(patch);
+      }
     }
 
-    const carsSnap = await adminDb.collection('cars').where('ownerId', '==', uid).limit(MAX_CARS_PER_USER).get();
+    const carLimit = isAdmin ? ADMIN_MAX_CARS : MAX_CARS_PER_USER;
+    const carsSnap = await adminDb.collection('cars').where('ownerId', '==', uid).limit(carLimit).get();
     let cars = carsSnap.docs.map((d) => serializeCarDoc(d.id, d.data()));
 
     if (cars.length === 0) {
@@ -393,19 +472,28 @@ app.post('/api/profile/active-car', requireAuth, async (req, res) => {
   }
 });
 
-// Create a brand new custom car (capped at MAX_CARS_PER_USER)
+// Create a brand new custom car (capped at MAX_CARS_PER_USER, or ADMIN_MAX_CARS for Owner Admin)
 app.post('/api/cars', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
+    const isAdmin = isRequestOwnerAdmin(req);
+    const maxCars = isAdmin ? ADMIN_MAX_CARS : MAX_CARS_PER_USER;
     const existing = await adminDb.collection('cars').where('ownerId', '==', uid).get();
-    if (existing.size >= MAX_CARS_PER_USER) {
-      return res.status(400).json({ error: `Garage limit reached (${MAX_CARS_PER_USER})` });
+    if (existing.size >= maxCars) {
+      return res.status(400).json({ error: `Garage limit reached (${maxCars})` });
     }
-    const base = makeStarterCarDoc(uid);
-    const reqName = String(req.body?.name || `Custom Car #${existing.size + 1}`).trim().slice(0, 48);
-    if (reqName) base.name = reqName;
-    if (req.body?.bodyConfig?.paintColor && HEX_RE.test(req.body.bodyConfig.paintColor)) {
-      base.bodyConfig.paintColor = req.body.bodyConfig.paintColor;
+    let base;
+    if (isAdmin && req.body?.presetCar) {
+      const sanitized = sanitizeClientCarBuild(req.body.presetCar, uid);
+      delete sanitized.id;
+      base = sanitized;
+    } else {
+      base = makeStarterCarDoc(uid);
+      const reqName = String(req.body?.name || `Custom Car #${existing.size + 1}`).trim().slice(0, 48);
+      if (reqName) base.name = reqName;
+      if (req.body?.bodyConfig?.paintColor && HEX_RE.test(req.body.bodyConfig.paintColor)) {
+        base.bodyConfig.paintColor = req.body.bodyConfig.paintColor;
+      }
     }
     const { pi, tier } = computeServerPI(base);
     const payload = { ...base, pi, tier, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() };
@@ -425,6 +513,7 @@ app.post('/api/cars', requireAuth, async (req, res) => {
 app.put('/api/cars/:carId', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
+    const isAdmin = isRequestOwnerAdmin(req);
     const carId = String(req.params.carId || '').trim();
     const body = req.body || {};
 
@@ -442,23 +531,38 @@ app.put('/api/cars/:carId', requireAuth, async (req, res) => {
 
       const chassis =
         body.chassis in CHASSIS_MAP &&
-        (CHASSIS_MAP[body.chassis].price === 0 || ownedParts.has(`chassis:${body.chassis}`))
+        (isAdmin || CHASSIS_MAP[body.chassis].price === 0 || ownedParts.has(`chassis:${body.chassis}`))
           ? body.chassis
           : car.chassis;
-      const tireId = body.tireId in TIRE_MAP && ownedTires.has(body.tireId) ? body.tireId : car.tireId;
+      const tireId =
+        body.tireId in TIRE_MAP && (isAdmin || ownedTires.has(body.tireId)) ? body.tireId : car.tireId;
 
       const bc = body.bodyConfig || {};
-      const finish = bc.finish in FINISH_MAP && (FINISH_MAP[bc.finish] === 0 || ownedParts.has(`finish:${bc.finish}`)) ? bc.finish : car.bodyConfig.finish;
-      const spoiler = bc.spoiler in SPOILER_MAP && (SPOILER_MAP[bc.spoiler].price === 0 || ownedParts.has(`spoiler:${bc.spoiler}`)) ? bc.spoiler : car.bodyConfig.spoiler;
-      const frontSplitter = bc.frontSplitter in SPLITTER_MAP && (SPLITTER_MAP[bc.frontSplitter].price === 0 || ownedParts.has(`splitter:${bc.frontSplitter}`)) ? bc.frontSplitter : car.bodyConfig.frontSplitter;
-      const diffuser = bc.diffuser in DIFFUSER_MAP && (DIFFUSER_MAP[bc.diffuser].price === 0 || ownedParts.has(`diffuser:${bc.diffuser}`)) ? bc.diffuser : car.bodyConfig.diffuser;
-      const rimStyle = bc.rimStyle in RIM_MAP && (RIM_MAP[bc.rimStyle] === 0 || ownedParts.has(`rim:${bc.rimStyle}`)) ? bc.rimStyle : car.bodyConfig.rimStyle;
+      const finish = bc.finish in FINISH_MAP && (isAdmin || FINISH_MAP[bc.finish] === 0 || ownedParts.has(`finish:${bc.finish}`)) ? bc.finish : car.bodyConfig.finish;
+      const spoiler = bc.spoiler in SPOILER_MAP && (isAdmin || SPOILER_MAP[bc.spoiler].price === 0 || ownedParts.has(`spoiler:${bc.spoiler}`)) ? bc.spoiler : car.bodyConfig.spoiler;
+      const frontSplitter = bc.frontSplitter in SPLITTER_MAP && (isAdmin || SPLITTER_MAP[bc.frontSplitter].price === 0 || ownedParts.has(`splitter:${bc.frontSplitter}`)) ? bc.frontSplitter : car.bodyConfig.frontSplitter;
+      const diffuser = bc.diffuser in DIFFUSER_MAP && (isAdmin || DIFFUSER_MAP[bc.diffuser].price === 0 || ownedParts.has(`diffuser:${bc.diffuser}`)) ? bc.diffuser : car.bodyConfig.diffuser;
+      const rimStyle = bc.rimStyle in RIM_MAP && (isAdmin || RIM_MAP[bc.rimStyle] === 0 || ownedParts.has(`rim:${bc.rimStyle}`)) ? bc.rimStyle : car.bodyConfig.rimStyle;
+
+      const nextUpgrades =
+        isAdmin && body.upgrades && typeof body.upgrades === 'object'
+          ? {
+              engine: sanitizeInt(body.upgrades.engine, 0, 5, car.upgrades?.engine ?? 0),
+              turbo: sanitizeInt(body.upgrades.turbo, 0, 5, car.upgrades?.turbo ?? 0),
+              transmission: sanitizeInt(body.upgrades.transmission, 0, 5, car.upgrades?.transmission ?? 0),
+              suspension: sanitizeInt(body.upgrades.suspension, 0, 5, car.upgrades?.suspension ?? 0),
+              brakes: sanitizeInt(body.upgrades.brakes, 0, 5, car.upgrades?.brakes ?? 0),
+              nitro: sanitizeInt(body.upgrades.nitro, 0, 5, car.upgrades?.nitro ?? 0),
+              weight: sanitizeInt(body.upgrades.weight, 0, 5, car.upgrades?.weight ?? 0)
+            }
+          : car.upgrades;
 
       const updated = {
         ...car,
         name: sanitizeDisplayName(body.name || car.name),
         chassis,
         tireId,
+        upgrades: nextUpgrades,
         bodyConfig: {
           paintColor: sanitizeColor(bc.paintColor, car.bodyConfig.paintColor),
           accentColor: sanitizeColor(bc.accentColor, car.bodyConfig.accentColor),
@@ -488,6 +592,7 @@ app.put('/api/cars/:carId', requireAuth, async (req, res) => {
         name: updated.name,
         chassis: updated.chassis,
         tireId: updated.tireId,
+        upgrades: updated.upgrades,
         bodyConfig: updated.bodyConfig,
         pi,
         tier,
@@ -521,9 +626,11 @@ function appendLedgerEntry(tx, uid, entry) {
 app.post('/api/shop/part', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
+    const isAdmin = isRequestOwnerAdmin(req);
     const partKey = String(req.body?.partKey || '');
     const price = getPartPrice(partKey);
     if (price === null) return res.status(400).json({ error: 'Unknown part' });
+    const effectivePrice = isAdmin ? 0 : price;
 
     const profile = await adminDb.runTransaction(async (tx) => {
       const ref = adminDb.collection('profiles').doc(uid);
@@ -531,24 +638,26 @@ app.post('/api/shop/part', requireAuth, async (req, res) => {
       if (!snap.exists) throw Object.assign(new Error('Profile not found'), { status: 404 });
       const data = snap.data();
       const owned = new Set(Array.isArray(data.ownedParts) ? data.ownedParts : STARTER_PARTS);
-      if (owned.has(partKey) || price === 0) return serializeProfileDoc(data);
-      if (data.credits < price) throw Object.assign(new Error('Insufficient credits'), { status: 400 });
+      if (owned.has(partKey) || (price === 0 && !isAdmin)) return serializeProfileDoc(data);
+      if (data.credits < effectivePrice) throw Object.assign(new Error('Insufficient credits'), { status: 400 });
 
       owned.add(partKey);
-      const nextCredits = data.credits - price;
+      const nextCredits = data.credits - effectivePrice;
       const nextOwned = [...owned];
       tx.update(ref, {
         credits: nextCredits,
         ownedParts: nextOwned,
         updatedAt: FieldValue.serverTimestamp()
       });
-      appendLedgerEntry(tx, uid, {
-        type: 'shop_part',
-        delta: -price,
-        balanceAfter: nextCredits,
-        reason: `Purchased part ${partKey}`,
-        refId: partKey
-      });
+      if (effectivePrice > 0) {
+        appendLedgerEntry(tx, uid, {
+          type: 'shop_part',
+          delta: -effectivePrice,
+          balanceAfter: nextCredits,
+          reason: `Purchased part ${partKey}`,
+          refId: partKey
+        });
+      }
       return serializeProfileDoc({ ...data, credits: nextCredits, ownedParts: nextOwned });
     });
 
@@ -562,10 +671,12 @@ app.post('/api/shop/part', requireAuth, async (req, res) => {
 app.post('/api/shop/tire', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
+    const isAdmin = isRequestOwnerAdmin(req);
     const tireId = String(req.body?.tireId || '');
     const carId = String(req.body?.carId || '');
     if (!(tireId in TIRE_MAP)) return res.status(400).json({ error: 'Unknown tire' });
     const tire = TIRE_MAP[tireId];
+    const effectiveTirePrice = isAdmin ? 0 : tire.price;
 
     const out = await adminDb.runTransaction(async (tx) => {
       const pRef = adminDb.collection('profiles').doc(uid);
@@ -579,10 +690,12 @@ app.post('/api/shop/tire', requireAuth, async (req, res) => {
       const owned = new Set(Array.isArray(pData.ownedTires) ? pData.ownedTires : ['street_eco']);
       let nextCredits = pData.credits;
       let spent = 0;
-      if (!owned.has(tireId) && tire.price > 0) {
-        if (pData.credits < tire.price) throw Object.assign(new Error('Insufficient credits'), { status: 400 });
-        nextCredits -= tire.price;
-        spent = tire.price;
+      if (!owned.has(tireId)) {
+        if (effectiveTirePrice > 0) {
+          if (pData.credits < effectiveTirePrice) throw Object.assign(new Error('Insufficient credits'), { status: 400 });
+          nextCredits -= effectiveTirePrice;
+          spent = effectiveTirePrice;
+        }
         owned.add(tireId);
       }
 
@@ -619,6 +732,7 @@ app.post('/api/shop/tire', requireAuth, async (req, res) => {
 app.post('/api/shop/upgrade', requireAuth, async (req, res) => {
   try {
     const uid = req.user.uid;
+    const isAdmin = isRequestOwnerAdmin(req);
     const carId = String(req.body?.carId || '');
     const key = String(req.body?.key || '');
     if (!(key in UPGRADE_COSTS)) return res.status(400).json({ error: 'Unknown upgrade' });
@@ -634,7 +748,7 @@ app.post('/api/shop/upgrade', requireAuth, async (req, res) => {
 
       const curLvl = Number(cData.upgrades?.[key] || 0);
       if (curLvl >= 5) throw Object.assign(new Error('Already maxed'), { status: 400 });
-      const cost = UPGRADE_COSTS[key][curLvl];
+      const cost = isAdmin ? 0 : UPGRADE_COSTS[key][curLvl];
       if (pData.credits < cost) throw Object.assign(new Error('Insufficient credits'), { status: 400 });
 
       const nextCredits = pData.credits - cost;
@@ -646,13 +760,15 @@ app.post('/api/shop/upgrade', requireAuth, async (req, res) => {
 
       tx.update(pRef, { credits: nextCredits, updatedAt: FieldValue.serverTimestamp() });
       tx.update(cRef, { upgrades: nextUpgrades, pi, tier, updatedAt: FieldValue.serverTimestamp() });
-      appendLedgerEntry(tx, uid, {
-        type: 'shop_upgrade',
-        delta: -cost,
-        balanceAfter: nextCredits,
-        reason: `Upgraded ${key} to Lv.${curLvl + 1}`,
-        refId: `${carId}:${key}:${curLvl + 1}`
-      });
+      if (cost > 0) {
+        appendLedgerEntry(tx, uid, {
+          type: 'shop_upgrade',
+          delta: -cost,
+          balanceAfter: nextCredits,
+          reason: `Upgraded ${key} to Lv.${curLvl + 1}`,
+          refId: `${carId}:${key}:${curLvl + 1}`
+        });
+      }
       return {
         profile: serializeProfileDoc({ ...pData, credits: nextCredits }),
         car: serializeCarDoc(carId, nextCar)
@@ -740,9 +856,9 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
       const pData = pSnap.data();
       const cData = cSnap.data();
 
-      const nextCredits = Math.min(10000000, pData.credits + creditsEarned);
+      const nextCredits = Math.min(999999999, pData.credits + creditsEarned);
       const nextXp = pData.xp + xpEarned;
-      const nextLevel = Math.max(1, Math.floor(nextXp / 1000) + 1);
+      const nextLevel = Math.max(Number(pData.level || 1), Math.floor(nextXp / 1000) + 1);
       const nextRaces = pData.racesCompleted + 1;
       const nextWins = pData.wins + (position === 1 ? 1 : 0);
       const nextBestSkill = Math.max(pData.bestSkillChain, skillScore);
@@ -807,6 +923,366 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Finish race error:', err);
     return res.status(err.status || 500).json({ error: err.message || 'Failed to record result' });
+  }
+});
+
+// ============================================================================
+// OWNER ADMIN CONSOLE APIs (Restricted strictly to verified Owner Admin email)
+// ============================================================================
+
+app.get('/api/admin/overview', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const [profilesSnap, carsSnap, resultsSnap, ledgerSnap] = await Promise.all([
+      adminDb.collection('profiles').limit(100).get(),
+      adminDb.collection('cars').limit(300).get(),
+      adminDb.collection('race_results').limit(60).get(),
+      adminDb.collection('currency_ledger').limit(40).get()
+    ]);
+
+    const carCountByOwner = new Map();
+    carsSnap.docs.forEach((doc) => {
+      const ownerId = doc.data()?.ownerId || '';
+      carCountByOwner.set(ownerId, (carCountByOwner.get(ownerId) || 0) + 1);
+    });
+
+    const players = profilesSnap.docs
+      .map((doc) => {
+        const d = doc.data();
+        return {
+          ...serializeProfileDoc(d),
+          carsCount: carCountByOwner.get(d.uid) || 0,
+          updatedAtMs: d.updatedAt?.toMillis ? d.updatedAt.toMillis() : 0
+        };
+      })
+      .sort((a, b) => Number(b.isAdmin) - Number(a.isAdmin) || b.updatedAtMs - a.updatedAtMs || b.credits - a.credits)
+      .slice(0, 50);
+
+    const leaderboard = resultsSnap.docs
+      .map((doc) => {
+        const d = doc.data();
+        return {
+          id: doc.id,
+          ownerId: d.ownerId || '',
+          driverName: d.driverName || 'Driver',
+          trackId: d.trackId || 'sierra_canyon',
+          carName: d.carName || 'Apex Car',
+          chassis: d.chassis || 'valkyrie',
+          pi: d.pi || 600,
+          tier: d.tier || 'A',
+          finishTimeMs: d.finishTimeMs || 0,
+          position: d.position || 1,
+          skillScore: d.skillScore || 0,
+          isOnline: Boolean(d.isOnline),
+          createdAtMs: d.createdAt?.toMillis ? d.createdAt.toMillis() : 0
+        };
+      })
+      .sort((a, b) => a.finishTimeMs - b.finishTimeMs)
+      .slice(0, 30);
+
+    const ledger = ledgerSnap.docs
+      .map((doc) => {
+        const d = doc.data();
+        return {
+          id: doc.id,
+          uid: d.uid || '',
+          type: d.type || 'adjustment',
+          delta: d.delta || 0,
+          balanceAfter: d.balanceAfter || 0,
+          reason: d.reason || '',
+          createdAtMs: d.createdAt?.toMillis ? d.createdAt.toMillis() : 0
+        };
+      })
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, 25);
+
+    const activeRooms = [...rooms.values()].map((r) => ({
+      id: r.id,
+      isPrivate: Boolean(r.isPrivate),
+      roomCode: r.roomCode || null,
+      trackId: r.trackId,
+      state: r.state,
+      avgPi: Math.round(avgRoomPI(r)),
+      playersCount: r.players.size,
+      players: [...r.players.values()].map((p) => ({
+        uid: p.uid,
+        displayName: p.displayName,
+        chassis: p.carSnapshot?.chassis || 'valkyrie',
+        pi: p.pi,
+        isGuest: Boolean(p.isGuest)
+      }))
+    }));
+
+    return res.json({
+      stats: {
+        totalProfiles: profilesSnap.size,
+        totalCars: carsSnap.size,
+        totalRaceResults: resultsSnap.size,
+        activeRoomsCount: activeRooms.length,
+        onlinePlayersCount: activeRooms.reduce((acc, r) => acc + r.playersCount, 0),
+        databaseId: FIRESTORE_DB_ID
+      },
+      activeRooms,
+      players,
+      leaderboard,
+      ledger
+    });
+  } catch (err) {
+    console.error('Admin overview error:', err);
+    return res.status(500).json({ error: 'Failed to load admin overview' });
+  }
+});
+
+// Instant 1-click Max Lv.5 Hyper Track OR Stock Lv.0 tuning for Owner Admin's car
+app.post('/api/admin/self/tune-car', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const carId = String(req.body?.carId || '');
+    const mode = req.body?.mode === 'stock' ? 'stock' : 'max';
+    const cRef = adminDb.collection('cars').doc(carId);
+    const cSnap = await cRef.get();
+    if (!cSnap.exists || cSnap.data().ownerId !== uid) {
+      return res.status(404).json({ error: 'Car not found in your cloud garage' });
+    }
+    const cData = cSnap.data();
+    const lvl = mode === 'max' ? 5 : 0;
+    const upgrades = {
+      engine: lvl,
+      turbo: lvl,
+      transmission: lvl,
+      suspension: lvl,
+      brakes: lvl,
+      nitro: lvl,
+      weight: lvl
+    };
+    const tireId = mode === 'max' ? 'hyper_track' : 'street_eco';
+    const updated = { ...cData, upgrades, tireId };
+    const { pi, tier } = computeServerPI(updated);
+    updated.pi = pi;
+    updated.tier = tier;
+
+    await cRef.update({
+      upgrades,
+      tireId,
+      pi,
+      tier,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+
+    return res.json({ car: serializeCarDoc(carId, updated) });
+  } catch (err) {
+    console.error('Admin tune-car error:', err);
+    return res.status(500).json({ error: 'Failed to tune car' });
+  }
+});
+
+// Spawn or sync all 14 OEM supercars directly into Owner Admin's cloud garage
+app.post('/api/admin/self/spawn-fleet', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const uid = req.user.uid;
+    const maxed = Boolean(req.body?.maxed);
+    const rawPresets = Array.isArray(req.body?.presets) ? req.body.presets : [];
+    const presetByChassis = new Map();
+    for (const p of rawPresets) {
+      if (p && typeof p.chassis === 'string' && p.chassis in CHASSIS_MAP) {
+        presetByChassis.set(p.chassis, p);
+      }
+    }
+
+    const existingSnap = await adminDb.collection('cars').where('ownerId', '==', uid).get();
+    const existingByChassis = new Map();
+    existingSnap.docs.forEach((doc) => {
+      const d = doc.data();
+      if (d?.chassis && !existingByChassis.has(d.chassis)) {
+        existingByChassis.set(d.chassis, { id: doc.id, data: d });
+      }
+    });
+
+    const batch = adminDb.batch();
+    const lvl = maxed ? 5 : 0;
+    const targetUpgrades = {
+      engine: lvl,
+      turbo: lvl,
+      transmission: lvl,
+      suspension: lvl,
+      brakes: lvl,
+      nitro: lvl,
+      weight: lvl
+    };
+
+    for (const chassisId of Object.keys(CHASSIS_MAP)) {
+      const preset = presetByChassis.get(chassisId) || { chassis: chassisId, name: chassisId.toUpperCase() };
+      const sanitized = sanitizeCarSnapshot(
+        {
+          ...preset,
+          chassis: chassisId,
+          tireId: maxed ? 'hyper_track' : (preset.tireId || 'sport_plus'),
+          upgrades: maxed ? targetUpgrades : (preset.upgrades || targetUpgrades)
+        },
+        uid
+      );
+
+      const existing = existingByChassis.get(chassisId);
+      if (existing) {
+        const cRef = adminDb.collection('cars').doc(existing.id);
+        batch.update(cRef, {
+          name: sanitized.name,
+          chassis: chassisId,
+          tireId: sanitized.tireId,
+          bodyConfig: sanitized.bodyConfig,
+          upgrades: sanitized.upgrades,
+          pi: sanitized.pi,
+          tier: sanitized.tier,
+          updatedAt: FieldValue.serverTimestamp()
+        });
+      } else {
+        const cRef = adminDb.collection('cars').doc();
+        batch.set(cRef, {
+          ownerId: uid,
+          name: sanitized.name,
+          chassis: chassisId,
+          tireId: sanitized.tireId,
+          bodyConfig: sanitized.bodyConfig,
+          upgrades: sanitized.upgrades,
+          pi: sanitized.pi,
+          tier: sanitized.tier,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp()
+        });
+      }
+    }
+
+    const pRef = adminDb.collection('profiles').doc(uid);
+    batch.set(
+      pRef,
+      {
+        isAdmin: true,
+        role: 'owner_admin',
+        ownedTires: [...ALL_CATALOG_TIRES],
+        ownedParts: [...ALL_CATALOG_PARTS],
+        updatedAt: FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+
+    await batch.commit();
+
+    const [freshProfileSnap, freshCarsSnap] = await Promise.all([
+      pRef.get(),
+      adminDb.collection('cars').where('ownerId', '==', uid).get()
+    ]);
+    const cars = freshCarsSnap.docs.map((d) => serializeCarDoc(d.id, d.data()));
+    return res.json({
+      profile: serializeProfileDoc(freshProfileSnap.data()),
+      cars
+    });
+  } catch (err) {
+    console.error('Admin spawn-fleet error:', err);
+    return res.status(500).json({ error: 'Failed to spawn full 14-car fleet' });
+  }
+});
+
+// Grant credits, set level, or unlock all cars & parts for any player profile
+app.post('/api/admin/players/grant', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const adminEmail = req.user.email || 'owner_admin';
+    const targetUid = String(req.body?.targetUid || '').trim();
+    if (!targetUid) return res.status(400).json({ error: 'Missing targetUid' });
+
+    const creditsDelta = Number(req.body?.creditsDelta || 0);
+    const hasSetCredits = req.body?.setCredits !== undefined && req.body?.setCredits !== null;
+    const setCreditsVal = hasSetCredits ? sanitizeInt(req.body.setCredits, 0, 999999999, 12000) : null;
+    const hasSetLevel = req.body?.setLevel !== undefined && req.body?.setLevel !== null;
+    const setLevelVal = hasSetLevel ? sanitizeInt(req.body.setLevel, 1, 999, 50) : null;
+    const unlockAll = Boolean(req.body?.unlockAll);
+
+    const updatedProfile = await adminDb.runTransaction(async (tx) => {
+      const pRef = adminDb.collection('profiles').doc(targetUid);
+      const pSnap = await tx.get(pRef);
+      if (!pSnap.exists) throw Object.assign(new Error('Target player profile not found'), { status: 404 });
+      const pData = pSnap.data();
+
+      const prevCredits = Number(pData.credits || 0);
+      const nextCredits =
+        setCreditsVal !== null
+          ? setCreditsVal
+          : Math.max(0, Math.min(999999999, Math.round(prevCredits + (Number.isFinite(creditsDelta) ? creditsDelta : 0))));
+
+      const nextLevel = setLevelVal !== null ? setLevelVal : Number(pData.level || 1);
+      const nextXp = setLevelVal !== null ? Math.max(Number(pData.xp || 0), (setLevelVal - 1) * 1000) : Number(pData.xp || 0);
+      const nextTires = unlockAll ? [...ALL_CATALOG_TIRES] : pData.ownedTires;
+      const nextParts = unlockAll ? [...ALL_CATALOG_PARTS] : pData.ownedParts;
+
+      tx.update(pRef, {
+        credits: nextCredits,
+        level: nextLevel,
+        xp: nextXp,
+        ownedTires: nextTires,
+        ownedParts: nextParts,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+
+      const actualDelta = nextCredits - prevCredits;
+      if (actualDelta !== 0 || unlockAll || setLevelVal !== null) {
+        appendLedgerEntry(tx, targetUid, {
+          type: 'admin_grant',
+          delta: actualDelta,
+          balanceAfter: nextCredits,
+          reason: `Admin (${adminEmail}) grant${unlockAll ? ' + unlockAll' : ''}${setLevelVal ? ` + Lv.${setLevelVal}` : ''}`,
+          refId: req.user.uid
+        });
+      }
+
+      return serializeProfileDoc({
+        ...pData,
+        credits: nextCredits,
+        level: nextLevel,
+        xp: nextXp,
+        ownedTires: nextTires,
+        ownedParts: nextParts
+      });
+    });
+
+    return res.json({ profile: updatedProfile });
+  } catch (err) {
+    console.error('Admin grant player error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to update player' });
+  }
+});
+
+// Force-start or close an active online multiplayer room
+app.post('/api/admin/rooms/action', requireAuth, requireAdmin, (req, res) => {
+  const roomId = String(req.body?.roomId || '');
+  const action = String(req.body?.action || '');
+  const room = rooms.get(roomId);
+  if (!room) return res.status(404).json({ error: 'الغرفة غير موجودة أو انتهت بالفعل.' });
+
+  if (action === 'force_start') {
+    if (room.state !== 'waiting') {
+      return res.status(400).json({ error: 'السباق في هذه الغرفة بدأ بالفعل.' });
+    }
+    startRoomRace(room);
+    return res.json({ ok: true, action: 'force_start', roomId });
+  }
+
+  if (action === 'close_room') {
+    broadcastRoom(room, { type: 'ROOM_ERROR', message: 'تم إغلاق الغرفة بواسطة إدارة اللعبة.' });
+    destroyRoom(room);
+    return res.json({ ok: true, action: 'close_room', roomId });
+  }
+
+  return res.status(400).json({ error: 'Unknown room action' });
+});
+
+// Delete a leaderboard entry for moderation
+app.delete('/api/admin/leaderboard/:resultId', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const resultId = String(req.params.resultId || '').trim();
+    if (!resultId) return res.status(400).json({ error: 'Missing resultId' });
+    await adminDb.collection('race_results').doc(resultId).delete();
+    return res.json({ ok: true, deletedId: resultId });
+  } catch (err) {
+    console.error('Admin delete leaderboard error:', err);
+    return res.status(500).json({ error: 'Failed to delete leaderboard entry' });
   }
 });
 

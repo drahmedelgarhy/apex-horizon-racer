@@ -74,9 +74,15 @@ import {
   type RaceHUDState
 } from './game/raceEngine';
 import {
+  adminDeleteLeaderboardEntryApi,
+  adminGrantPlayerApi,
+  adminRoomActionApi,
+  adminSpawnAllFleetApi,
+  adminTuneCarApi,
   createCarBuild,
   ensureAuthenticatedUser,
   ensureProfileAndCars,
+  fetchAdminOverviewApi,
   finishRaceSessionApi,
   purchasePartApi,
   purchaseTireApi,
@@ -85,6 +91,7 @@ import {
   setActiveCar,
   startRaceSessionApi,
   subscribeLeaderboard,
+  type AdminOverviewData,
   type DriverProfile,
   type RaceRewardBreakdown,
   type RaceResultRecord
@@ -96,6 +103,10 @@ if (normalizeLocalhostIfNeeded()) {
 
 type Screen = 'hub' | 'racing';
 type DrawerTab = 'builder' | 'tires' | 'upgrades' | 'driver' | 'settings' | 'leaderboard';
+type AdminSection = 'fleet' | 'players' | 'rooms' | 'leaderboard';
+type FleetFilter = 'all' | 'RWD' | 'AWD' | 'FWD';
+
+const OWNER_ADMIN_EMAIL = 'ahmed.elgarhy10@gmail.com';
 
 const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; labelAr: string; icon: string }> = [
   { id: 'sunrise', labelAr: 'شروق', icon: '🌅' },
@@ -195,6 +206,15 @@ const state = {
   showExternalLink: false,
   toast: '' as string,
   busy: false,
+  // Full 14-Car Visual Showroom Gallery Modal
+  fleetGalleryOpen: false,
+  fleetFilter: 'all' as FleetFilter,
+  // Owner Admin Console State
+  adminConsoleOpen: false,
+  adminSection: 'fleet' as AdminSection,
+  adminOverview: null as AdminOverviewData | null,
+  adminLoading: false,
+  adminPreviewDemo: false,
   // Lobby / Matchmaking / 4-Digit Friend Rooms
   lobbyOpen: false,
   lobbyMode: 'menu' as LobbyMode,
@@ -243,7 +263,12 @@ showroom = new CarShowroom(showroomStage, getQualityConfig(state.qualityPreset))
 showroom.setCar(state.activeCar);
 showroom.setTimeOfDay(state.settings.timeOfDay);
 
-// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles, lighting, maps & drawers cleanly
+function isCurrentOwnerAdmin(): boolean {
+  const email = (state.user?.email || state.profile?.email || '').trim().toLowerCase();
+  return Boolean(state.profile?.isAdmin || email === OWNER_ADMIN_EMAIL);
+}
+
+// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles, lighting, maps & modals cleanly
 (window as unknown as { __APEX_SHOWROOM__?: Record<string, unknown> }).__APEX_SHOWROOM__ = {
   setPreset: (preset: ShowcaseCameraPreset) => {
     state.showcasePreset = preset;
@@ -260,6 +285,76 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
     state.drawerOpen = true;
     state.drawerTab = tab;
     renderUI();
+  },
+  openFleetGallery: () => {
+    state.fleetGalleryOpen = true;
+    renderUI();
+  },
+  openAdminConsole: (demoPreview = false) => {
+    if (demoPreview && !isCurrentOwnerAdmin()) {
+      state.adminPreviewDemo = true;
+      state.adminOverview = {
+        stats: {
+          totalProfiles: 14,
+          totalCars: 28,
+          totalRaceResults: 42,
+          activeRoomsCount: 2,
+          onlinePlayersCount: 6,
+          databaseId: 'apex-horizon-v7-staging-db'
+        },
+        activeRooms: [
+          {
+            id: 'room-pubg-1',
+            isPrivate: false,
+            roomCode: null,
+            trackId: 'tokyo_neon_bay',
+            state: 'waiting',
+            avgPi: 812,
+            playersCount: 3,
+            players: [
+              { uid: 'u1', displayName: 'Ahmed Elgarhy', chassis: 'solaris_centenario', pi: 845, isGuest: false },
+              { uid: 'u2', displayName: 'K. Al-Mansoor', chassis: 'maranello_sf', pi: 804, isGuest: false },
+              { uid: 'u3', displayName: 'M. Rossi', chassis: 'stuttgart_99x', pi: 788, isGuest: true }
+            ]
+          },
+          {
+            id: 'room-priv-4829',
+            isPrivate: true,
+            roomCode: '4829',
+            trackId: 'yas_grand_circuit',
+            state: 'waiting',
+            avgPi: 790,
+            playersCount: 3,
+            players: [
+              { uid: 'u4', displayName: 'S. Tanaka', chassis: 'kuro_rx_zero', pi: 790, isGuest: false }
+            ]
+          }
+        ],
+        players: [
+          {
+            uid: 'owner-admin-preview',
+            email: OWNER_ADMIN_EMAIL,
+            isAdmin: true,
+            role: 'owner_admin',
+            displayName: 'Ahmed Elgarhy (Owner)',
+            credits: 99999999,
+            xp: 250000,
+            level: 99,
+            activeCarId: 'car-solaris',
+            ownedTires: TIRES_LIST.map((t) => t.id),
+            ownedParts: [],
+            racesCompleted: 18,
+            wins: 15,
+            bestSkillChain: 48500,
+            carsCount: 14,
+            updatedAtMs: Date.now()
+          }
+        ],
+        leaderboard: [],
+        ledger: []
+      };
+    }
+    void openOwnerAdminConsole();
   },
   openOnlineHub: () => {
     openOnlineHubModal();
@@ -295,8 +390,55 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
 
 function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
   const def = getChassisDef(chassisId);
+
+  // 1) Prefer an existing saved cloud build for this chassis if one is already in state.cars
+  const existingSaved = state.cars.find(
+    (c) => c.chassis === def.id && c.id && c.id !== 'starter-valkyrie'
+  );
+  if (existingSaved) {
+    state.activeCar = structuredClone(existingSaved);
+    state.draftCar = structuredClone(existingSaved);
+    showroom?.setCar(state.activeCar);
+    if (state.user && state.profile && state.profile.activeCarId !== existingSaved.id) {
+      state.profile.activeCarId = existingSaved.id;
+      void setActiveCar(existingSaved.id).catch(() => {});
+    }
+    if (!silent) {
+      showToast(`🚘 ${def.brand} · ${def.nameAr} (${def.drivetrain} · ${existingSaved.tier}${existingSaved.pi})`);
+    }
+    renderUI();
+    return;
+  }
+
+  // 2) Owned chassis (100% of all 14 vehicles for Owner Admin; 11 free + purchased for regular drivers)
   const owned = ownsPart(`chassis:${def.id}`, def.price);
-  if (!owned) {
+  if (owned) {
+    const next = createPresetCarForChassis(def.id, state.activeCar);
+    state.activeCar = next;
+    state.draftCar = structuredClone(next);
+    const idx = state.cars.findIndex((c) => c.id === next.id);
+    if (idx >= 0) state.cars[idx] = structuredClone(next);
+    showroom?.setCar(state.activeCar);
+    if (state.user && state.profile && next.id && next.id !== 'starter-valkyrie') {
+      void saveCarBuild(next)
+        .then((saved) => {
+          state.cars = state.cars.map((c) => (c.id === saved.id ? saved : c));
+          if (state.activeCar.chassis === saved.chassis) {
+            state.activeCar = structuredClone(saved);
+            state.draftCar = structuredClone(saved);
+          }
+        })
+        .catch(() => {});
+    }
+    if (!silent) {
+      showToast(`🚘 ${def.brand} · ${def.nameAr} (${def.drivetrain} · ${def.categoryAr})`);
+    }
+    renderUI();
+    return;
+  }
+
+  // 3) Unowned priced car for non-admin: if signed in with enough CR, purchase & equip; otherwise preview 3D model immediately without blocking view!
+  if (state.user && state.profile && state.profile.credits >= def.price) {
     void purchasePart(`chassis:${def.id}`, def.price, () => {
       const next = createPresetCarForChassis(def.id, state.activeCar);
       state.activeCar = next;
@@ -304,17 +446,18 @@ function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
       const idx = state.cars.findIndex((c) => c.id === next.id);
       if (idx >= 0) state.cars[idx] = structuredClone(next);
       showroom?.setCar(state.activeCar);
+      if (next.id && next.id !== 'starter-valkyrie') {
+        void saveCarBuild(next).catch(() => {});
+      }
     });
     return;
   }
-  const next = createPresetCarForChassis(def.id, state.activeCar);
-  state.activeCar = next;
-  state.draftCar = structuredClone(next);
-  const idx = state.cars.findIndex((c) => c.id === next.id);
-  if (idx >= 0) state.cars[idx] = structuredClone(next);
-  showroom?.setCar(state.activeCar);
+
+  // Always show the 3D car preview in showroom even if locked for racing, and guide to the 11 free supercars!
+  const previewBuild = createPresetCarForChassis(def.id, state.activeCar);
+  showroom?.setCar(previewBuild);
   if (!silent) {
-    showToast(`${def.brand} · ${def.nameAr} (${def.drivetrain} · ${def.categoryAr})`);
+    showToast(`👁️ معاينة ${def.brand} ${def.nameAr} (${def.price.toLocaleString()} CR) — لديك 11 سيارة خارقة مفتوحة مجاناً في 🚘 كل السيارات!`);
   }
   renderUI();
 }
@@ -353,7 +496,7 @@ function showToast(msg: string): void {
   toastTimer = window.setTimeout(() => {
     state.toast = '';
     renderToastOnly();
-  }, 3000);
+  }, 3400);
   renderToastOnly();
 }
 
@@ -383,15 +526,20 @@ function formatMs(ms: number): string {
 }
 
 function getCredits(): number {
+  if (isCurrentOwnerAdmin()) {
+    return Math.max(99999999, state.profile?.credits ?? 99999999);
+  }
   return state.profile?.credits ?? 12000;
 }
 
 function ownsTire(id: string): boolean {
+  if (isCurrentOwnerAdmin()) return true;
   if (id === 'street_eco') return true;
   return state.profile?.ownedTires.includes(id) ?? false;
 }
 
 function ownsPart(key: string, freePrice: number): boolean {
+  if (isCurrentOwnerAdmin()) return true;
   if (freePrice === 0) return true;
   if (
     key === 'chassis:valkyrie' ||
@@ -425,6 +573,8 @@ onAuthStateChanged(auth, async (user) => {
 
   if (!user) {
     state.profile = null;
+    state.adminConsoleOpen = false;
+    state.adminOverview = null;
     state.leaderboard = [];
     renderUI();
     return;
@@ -438,6 +588,31 @@ onAuthStateChanged(auth, async (user) => {
     state.activeCar = structuredClone(found);
     state.draftCar = structuredClone(found);
     showroom?.setCar(state.activeCar);
+
+    // Automatically seed all 14 supercars into Owner Admin's cloud garage if missing!
+    if (isCurrentOwnerAdmin()) {
+      showToast('👑 تم تفعيل صلاحيات المالك الكاملة (Owner Admin) وفتح الـ 14 سيارة وجميع القطع!');
+      const ownedChassisSet = new Set(cars.map((c) => c.chassis));
+      if (ownedChassisSet.size < CHASSIS_LIST.length) {
+        const presets = CHASSIS_LIST.map((ch) => createPresetCarForChassis(ch.id));
+        void adminSpawnAllFleetApi(presets, false)
+          .then((seeded) => {
+            state.profile = seeded.profile;
+            state.cars = seeded.cars;
+            const activeMatch =
+              seeded.cars.find((c) => c.chassis === state.activeCar.chassis) ||
+              seeded.cars.find((c) => c.id === seeded.profile.activeCarId) ||
+              seeded.cars[0];
+            if (activeMatch) {
+              state.activeCar = structuredClone(activeMatch);
+              state.draftCar = structuredClone(activeMatch);
+              showroom?.setCar(state.activeCar);
+            }
+            renderUI();
+          })
+          .catch((e) => console.warn('Auto fleet seed skipped:', e));
+      }
+    }
 
     unsubLeaderboard = subscribeLeaderboard(
       (rows) => {
@@ -454,6 +629,151 @@ onAuthStateChanged(auth, async (user) => {
   }
   renderUI();
 });
+
+async function openOwnerAdminConsole(): Promise<void> {
+  if (!isCurrentOwnerAdmin() && !state.adminPreviewDemo) {
+    showToast('هذه اللوحة مخصصة لمالك اللعبة فقط (ahmed.elgarhy10@gmail.com)');
+    return;
+  }
+  state.adminConsoleOpen = true;
+  state.fleetGalleryOpen = false;
+  state.lobbyOpen = false;
+  renderUI();
+  if (isCurrentOwnerAdmin() && state.user) {
+    await refreshAdminOverview();
+  }
+}
+
+async function refreshAdminOverview(): Promise<void> {
+  if (!isCurrentOwnerAdmin() || !state.user) return;
+  state.adminLoading = true;
+  renderUI();
+  try {
+    state.adminOverview = await fetchAdminOverviewApi();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'تعذّر جلب إحصاءات الإدارة');
+  } finally {
+    state.adminLoading = false;
+    renderUI();
+  }
+}
+
+async function handleAdminTuneCurrentCar(mode: 'max' | 'stock'): Promise<void> {
+  if (!isCurrentOwnerAdmin()) return;
+  const lvl = mode === 'max' ? 5 : 0;
+  // Apply locally right away so 3D car & stats respond in 0ms
+  state.activeCar.upgrades = {
+    engine: lvl,
+    turbo: lvl,
+    transmission: lvl,
+    suspension: lvl,
+    brakes: lvl,
+    nitro: lvl,
+    weight: lvl
+  };
+  state.activeCar.tireId = mode === 'max' ? 'hyper_track' : 'street_eco';
+  const nextStats = computeCarStats(state.activeCar);
+  state.activeCar.pi = nextStats.pi;
+  state.activeCar.tier = nextStats.tier;
+  state.draftCar = structuredClone(state.activeCar);
+  showroom?.setCar(state.activeCar);
+  renderUI();
+
+  if (state.user && state.activeCar.id && state.activeCar.id !== 'starter-valkyrie') {
+    try {
+      const { car } = await adminTuneCarApi(state.activeCar.id, mode);
+      state.cars = state.cars.map((c) => (c.id === car.id ? car : c));
+      state.activeCar = structuredClone(car);
+      state.draftCar = structuredClone(car);
+      showroom?.setCar(state.activeCar);
+      showToast(
+        mode === 'max'
+          ? `⚡ تم ترقية ${car.name} إلى أقصى مستوى MAX (${car.tier}${car.pi})!`
+          : `🔧 تم إعادة ${car.name} لإعدادات المصنع (${car.tier}${car.pi})`
+      );
+      renderUI();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذّر حفظ الترقية الفورية');
+    }
+  } else {
+    showToast(mode === 'max' ? '⚡ تم تفعيل أقصى ترقية MAX للسيارة الحالية!' : '🔧 تم إعادة السيارة لإعدادات المصنع');
+  }
+}
+
+async function handleAdminSpawnFullFleet(maxed: boolean): Promise<void> {
+  if (!isCurrentOwnerAdmin() || !state.user) {
+    showToast('يرجى التأكد من تسجيل الدخول بحساب المالك أولاً');
+    return;
+  }
+  state.adminLoading = true;
+  renderUI();
+  try {
+    const presets = CHASSIS_LIST.map((ch) => createPresetCarForChassis(ch.id));
+    const res = await adminSpawnAllFleetApi(presets, maxed);
+    state.profile = res.profile;
+    state.cars = res.cars;
+    const match = res.cars.find((c) => c.chassis === state.activeCar.chassis) || res.cars[0];
+    if (match) {
+      state.activeCar = structuredClone(match);
+      state.draftCar = structuredClone(match);
+      showroom?.setCar(state.activeCar);
+    }
+    showToast(
+      maxed
+        ? `🔥 تم توليد وحفظ الـ 14 سيارة كاملة بأقصى ترقية MAX في جراجك السحابي!`
+        : `🚘 تم توليد وحفظ الـ 14 سيارة كاملة في جراجك السحابي!`
+    );
+    await refreshAdminOverview();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'تعذّر توليد الأسطول');
+  } finally {
+    state.adminLoading = false;
+    renderUI();
+  }
+}
+
+async function handleAdminGrantPlayer(payload: {
+  targetUid: string;
+  creditsDelta?: number;
+  setCredits?: number;
+  setLevel?: number;
+  unlockAll?: boolean;
+}): Promise<void> {
+  if (!isCurrentOwnerAdmin() || !state.user) return;
+  try {
+    const { profile } = await adminGrantPlayerApi(payload);
+    if (state.profile && profile.uid === state.profile.uid) {
+      state.profile = profile;
+    }
+    showToast(`✅ تم تحديث حساب اللاعب (${profile.displayName}) — الرصيد: ${profile.credits.toLocaleString()} CR`);
+    await refreshAdminOverview();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'تعذّر تعديل حساب اللاعب');
+  }
+}
+
+async function handleAdminRoomAction(roomId: string, action: 'force_start' | 'close_room'): Promise<void> {
+  if (!isCurrentOwnerAdmin() || !state.user) return;
+  try {
+    await adminRoomActionApi(roomId, action);
+    showToast(action === 'force_start' ? '🏁 تم بدء السباق في الغرفة فوراً!' : '✕ تم إغلاق الغرفة بنجاح');
+    await refreshAdminOverview();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'تعذّر تنفيذ الأمر على الغرفة');
+  }
+}
+
+async function handleAdminDeleteLeaderboard(resultId: string): Promise<void> {
+  if (!isCurrentOwnerAdmin() || !state.user) return;
+  try {
+    await adminDeleteLeaderboardEntryApi(resultId);
+    state.leaderboard = state.leaderboard.filter((r) => r.id !== resultId);
+    showToast('🗑️ تم حذف النتيجة من لوحة المتصدرين');
+    await refreshAdminOverview();
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : 'تعذّر حذف النتيجة');
+  }
+}
 
 async function requireUserForSave(): Promise<User | null> {
   if (state.user && state.profile) return state.user;
@@ -531,7 +851,7 @@ async function purchasePart(partKey: string, price: number, applyFn: () => void)
   try {
     const user = await requireUserForSave();
     if (!user || !state.profile) return;
-    if (state.profile.credits < price) {
+    if (!isCurrentOwnerAdmin() && state.profile.credits < price) {
       showToast(`تحتاج ${price.toLocaleString()} CR لشراء هذه القطعة`);
       return;
     }
@@ -562,7 +882,7 @@ async function buyOrEquipTire(tireId: string): Promise<void> {
   try {
     const user = await requireUserForSave();
     if (!user || !state.profile) return;
-    if (!ownsTire(tireId) && state.profile.credits < tire.price) {
+    if (!isCurrentOwnerAdmin() && !ownsTire(tireId) && state.profile.credits < tire.price) {
       showToast(`تحتاج ${tire.price.toLocaleString()} CR لشراء ${tire.nameAr}`);
       return;
     }
@@ -588,12 +908,12 @@ async function buyUpgrade(key: keyof UpgradeLevels): Promise<void> {
   if (!def) return;
   const cur = state.draftCar.upgrades[key];
   if (cur >= 5) return;
-  const cost = def.costs[cur];
+  const cost = isCurrentOwnerAdmin() ? 0 : def.costs[cur];
 
   try {
     const user = await requireUserForSave();
     if (!user || !state.profile) return;
-    if (state.profile.credits < cost) {
+    if (!isCurrentOwnerAdmin() && state.profile.credits < cost) {
       showToast(`تحتاج ${cost.toLocaleString()} CR للترقية إلى المستوى ${cur + 1}`);
       return;
     }
@@ -1464,10 +1784,27 @@ function renderDrawerContent(): string {
         </div>
       </div>
 
+      ${
+        isCurrentOwnerAdmin()
+          ? `
+        <div class="upgrade-item" style="border-color:rgba(250,204,21,0.55); background:linear-gradient(135deg, rgba(250,204,21,0.16), rgba(15,23,42,0.85));">
+          <div class="upgrade-top">
+            <strong>👑 ترقية إدارية فورية (Owner Admin)</strong>
+            <span class="ltr" style="color:#fde68a; font-weight:800;">0 CR</span>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:4px;">
+            <button id="btn-drawer-admin-max" class="btn btn-primary btn-sm" style="flex:1;">⚡ ترقية كاملة MAX (Lv.5)</button>
+            <button id="btn-drawer-admin-stock" class="btn btn-ghost btn-sm" style="flex:0.8;">🔧 ضبط المصنع</button>
+          </div>
+        </div>
+      `
+          : ''
+      }
+
       <div class="section-label">تطوير الأداء — تصنيف سيارتك الحالي: <span class="ltr" style="color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</span></div>
       ${UPGRADE_DEFS.map((u) => {
         const lvl = car.upgrades[u.key];
-        const nextCost = lvl < 5 ? u.costs[lvl] : 0;
+        const nextCost = isCurrentOwnerAdmin() ? 0 : lvl < 5 ? u.costs[lvl] : 0;
         return `
           <div class="upgrade-item">
             <div class="upgrade-top">
@@ -1481,7 +1818,7 @@ function renderDrawerContent(): string {
               ${[0, 1, 2, 3, 4].map((i) => `<span class="pip ${i < lvl ? 'on' : ''}"></span>`).join('')}
             </div>
             <button class="btn btn-sm ${lvl >= 5 ? 'btn-ghost' : 'btn-primary'}" ${lvl >= 5 ? 'disabled' : ''} data-upgrade="${u.key}">
-              ${lvl >= 5 ? 'أقصى مستوى MAX' : `تطوير (${nextCost.toLocaleString()} CR)`}
+              ${lvl >= 5 ? 'أقصى مستوى MAX' : isCurrentOwnerAdmin() ? 'تطوير مجاني 👑 (0 CR)' : `تطوير (${nextCost.toLocaleString()} CR)`}
             </button>
           </div>
         `;
@@ -1942,27 +2279,33 @@ function renderUI(): void {
   const driverSnap = computeDriverSnapshot(state.profile);
   const activeChassisDef = getChassisDef(state.activeCar.chassis);
   const activeAudioDef = getEngineAudioProfileForChassis(state.activeCar.chassis);
+  const isOwnerAdmin = isCurrentOwnerAdmin();
   uiLayer.innerHTML = `
     <div class="topbar hub-topbar">
       <div class="brand">
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub desktop-only-topbar">Simcade v8 • 6 خرائط عالمية (4 حارات) • تصادمات فيزيائية ومحركات حقيقية</div>
+          <div class="brand-sub desktop-only-topbar">Simcade v9.1 • 14 سيارة حقيقية النحت • أونلاين عالمي ورومات أصدقاء</div>
         </div>
       </div>
 
       <div class="hud-pills">
         <span class="desktop-only-topbar">${renderTimeOfDaySwitcher()}</span>
         <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
-        <div class="pill cr ltr">CR ${getCredits().toLocaleString()}</div>
+        ${
+          isOwnerAdmin
+            ? `<button id="btn-open-admin" class="btn btn-admin-crown btn-sm" title="لوحة تحكم المالك الشاملة">👑 لوحة الإدارة</button>`
+            : ''
+        }
+        <div class="pill cr ltr">${isOwnerAdmin ? '👑 ' : ''}CR ${getCredits().toLocaleString()}</div>
         <div class="pill tier-pill" style="border-color:${getTierColor(stats.tier)}; color:${getTierColor(stats.tier)}">${stats.tier} ${stats.pi}</div>
         <button id="btn-fullscreen" class="btn btn-ghost btn-sm" title="ملء الشاشة">⛶</button>
         <button id="btn-mute" class="btn btn-ghost btn-sm">${audio.isMuted() ? '🔇' : '🔊'}</button>
         ${
           state.user
             ? `
-          <button id="btn-signout" class="btn btn-ghost btn-sm">${state.user.displayName || 'سائق'}</button>
+          <button id="btn-signout" class="btn btn-ghost btn-sm">${isOwnerAdmin ? '👑 ' : ''}${escapeHtml(state.user.displayName || 'سائق')}</button>
         `
             : `
           <button id="btn-signin" class="btn btn-online btn-sm"><span class="nav-lbl-full">تسجيل الدخول بـ Google</span><span class="nav-lbl-compact">دخول Google</span></button>
@@ -1977,7 +2320,7 @@ function renderUI(): void {
           <div class="car-title-row">
             <div class="car-title-meta">
               <div class="ltr" style="font-size:10px; font-weight:700; letter-spacing:1.1px; color:var(--lux-champagne);">${activeChassisDef.brand} · ${activeChassisDef.drivetrain} · ${state.settings.feelProfile.toUpperCase()}</div>
-              <strong class="car-name-heading">${state.activeCar.name}</strong>
+              <strong class="car-name-heading">${escapeHtml(state.activeCar.name)}</strong>
               <div class="car-audio-sub">${activeChassisDef.categoryAr} · 🔊 ${activeAudioDef.labelAr}</div>
             </div>
             <div class="car-badge-actions">
@@ -2006,6 +2349,12 @@ function renderUI(): void {
         </div>
 
         <div class="hub-nav-strip">
+          ${
+            isOwnerAdmin
+              ? `<button id="btn-nav-admin" class="btn btn-admin-crown"><span class="nav-lbl-full">👑 لوحة الإدارة الشاملة (Owner)</span><span class="nav-lbl-compact">👑 الإدارة</span></button>`
+              : ''
+          }
+          <button id="btn-nav-fleet-gallery" class="btn btn-fleet-highlight"><span class="nav-lbl-full">🚘 معرض السيارات الكامل (14 سيارة)</span><span class="nav-lbl-compact">🚘 السيارات (14)</span></button>
           <button class="btn btn-ghost" data-open-tab="builder"><span class="nav-lbl-full">🎨 الجراج وتصميم السيارة</span><span class="nav-lbl-compact">🎨 الجراج</span></button>
           <button class="btn btn-ghost" data-open-tab="tires"><span class="nav-lbl-full">🛞 متجر الإطارات والجنوط</span><span class="nav-lbl-compact">🛞 الإطارات</span></button>
           <button class="btn btn-ghost" data-open-tab="upgrades"><span class="nav-lbl-full">⚡ تطوير الأداء</span><span class="nav-lbl-compact">⚡ التطوير</span></button>
@@ -2026,6 +2375,7 @@ function renderUI(): void {
         </div>
 
         <div class="car-fleet-wrap" aria-label="تبديل السيارات الـ 14">
+          <button id="btn-open-fleet-gallery" class="fleet-gallery-btn" title="عرض كل الـ 14 سيارة في شبكة واحدة">🚘 كل السيارات (14)</button>
           <button id="btn-fleet-prev" class="fleet-arrow" title="السيارة السابقة">‹</button>
           <div id="car-fleet-strip" class="car-fleet-strip">
             ${CHASSIS_LIST.map((ch) => {
@@ -2038,7 +2388,7 @@ function renderUI(): void {
                     <span class="fleet-dot" style="background:${ch.defaultPaint};"></span>
                   </div>
                   <div class="fleet-name">${ch.nameAr}</div>
-                  <div class="fleet-cat">${ch.categoryAr} · ${owned ? ch.drivetrain : `${ch.price.toLocaleString()} CR`}</div>
+                  <div class="fleet-cat">${ch.categoryAr} · ${owned ? `✅ ${ch.drivetrain}` : `${ch.price.toLocaleString()} CR`}</div>
                 </button>
               `;
             }).join('')}
@@ -2122,6 +2472,8 @@ function renderUI(): void {
         : ''
     }
 
+    ${state.fleetGalleryOpen ? renderFleetGalleryModal() : ''}
+    ${state.adminConsoleOpen && (isOwnerAdmin || state.adminPreviewDemo) ? renderAdminConsoleModal() : ''}
     ${state.lobbyOpen ? renderOnlineLobbyModal() : ''}
   `;
 
@@ -2135,6 +2487,326 @@ function escapeHtml(raw: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function renderFleetGalleryModal(): string {
+  const isOwnerAdmin = isCurrentOwnerAdmin();
+  const filtered = CHASSIS_LIST.filter((ch) =>
+    state.fleetFilter === 'all' ? true : ch.drivetrain === state.fleetFilter
+  );
+  const ownedCount = CHASSIS_LIST.filter((ch) => ownsPart(`chassis:${ch.id}`, ch.price)).length;
+
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card fleet-gallery-modal">
+        <div class="online-hub-head">
+          <div>
+            <h3>🚘 معرض أسطول APEX HORIZON (${CHASSIS_LIST.length} سيارة عالمية)</h3>
+            <div class="online-hub-sub">
+              ${
+                isOwnerAdmin
+                  ? '👑 صلاحيات المالك مفعّلة: جميع الـ 14 سيارة والترقيات والإطارات مفتوحة بالكامل مجاناً'
+                  : `لديك ${ownedCount} من ${CHASSIS_LIST.length} سيارة مفتوحة جاهزة للقيادة والسباق فوراً`
+              }
+            </div>
+          </div>
+          <button id="btn-close-fleet-gallery" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+        </div>
+
+        <div class="fleet-filter-bar">
+          <div class="seg-group">
+            <button class="seg-btn ${state.fleetFilter === 'all' ? 'active' : ''}" data-fleet-filter="all">الكل (${CHASSIS_LIST.length})</button>
+            <button class="seg-btn ${state.fleetFilter === 'RWD' ? 'active' : ''}" data-fleet-filter="RWD">دفع خلفي RWD</button>
+            <button class="seg-btn ${state.fleetFilter === 'AWD' ? 'active' : ''}" data-fleet-filter="AWD">دفع رباعي AWD</button>
+            <button class="seg-btn ${state.fleetFilter === 'FWD' ? 'active' : ''}" data-fleet-filter="FWD">دفع أمامي FWD</button>
+          </div>
+          ${
+            isOwnerAdmin
+              ? `<button id="btn-gallery-open-admin" class="btn btn-admin-crown btn-sm">👑 فتح لوحة الإدارة</button>`
+              : ''
+          }
+        </div>
+
+        <div class="fleet-cards-grid">
+          ${filtered
+            .map((ch) => {
+              const savedMatch = state.cars.find((c) => c.chassis === ch.id && c.id !== 'starter-valkyrie');
+              const sampleCar = savedMatch || createPresetCarForChassis(ch.id);
+              const cStats = computeCarStats(sampleCar);
+              const audioProf = getEngineAudioProfileForChassis(ch.id);
+              const owned = ownsPart(`chassis:${ch.id}`, ch.price);
+              const isCurrent = state.activeCar.chassis === ch.id;
+              return `
+                <div class="fleet-gallery-card ${isCurrent ? 'active' : ''}" style="--car-accent:${ch.defaultAccent};">
+                  <div class="fleet-card-swatch-bar" style="background:linear-gradient(90deg, ${ch.defaultPaint}, ${ch.defaultAccent});"></div>
+                  <div class="fleet-card-top">
+                    <div>
+                      <div class="ltr fleet-card-brand">${ch.brand} · ${ch.drivetrain}</div>
+                      <h4 class="fleet-card-title">${ch.nameAr}</h4>
+                      <div class="ltr fleet-card-en">${ch.nameEn}</div>
+                    </div>
+                    <span class="tier-badge" style="background:${getTierColor(cStats.tier)};">${cStats.tier} ${cStats.pi}</span>
+                  </div>
+
+                  <div class="fleet-card-specs">
+                    <span>🏎️ ${ch.categoryAr}</span>
+                    <span>🔊 ${audioProf.labelAr}</span>
+                  </div>
+
+                  <div class="fleet-card-mini-bars">
+                    <div><small>سرعة</small><strong class="ltr">${cStats.topSpeedKmh} km/h</strong></div>
+                    <div><small>تسارع</small><strong class="ltr">${cStats.accel}</strong></div>
+                    <div><small>ثبات</small><strong class="ltr">${cStats.grip}</strong></div>
+                  </div>
+
+                  <div class="fleet-card-footer">
+                    <span class="fleet-status-tag ${owned ? 'owned' : 'locked'}">
+                      ${isOwnerAdmin ? '👑 مفتوحة (Owner)' : owned ? '✅ مفتوحة جاهزة' : `🔒 ${ch.price.toLocaleString()} CR`}
+                    </span>
+                    <div class="fleet-card-btns">
+                      <button class="btn btn-sm ${isCurrent ? 'btn-ghost' : 'btn-online'}" data-gallery-pick="${ch.id}">
+                        ${isCurrent ? '✓ المختارة' : owned ? '🚘 اختيار' : '👁️ معاينة'}
+                      </button>
+                      ${
+                        owned
+                          ? `<button class="btn btn-sm btn-primary" data-gallery-race="${ch.id}" title="انطلق للسباق فوراً بهذه السيارة">🏁 سباق</button>`
+                          : ''
+                      }
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminConsoleModal(): string {
+  const ov = state.adminOverview;
+  const activeChassis = getChassisDef(state.activeCar.chassis);
+  const activeStats = computeCarStats(state.activeCar);
+  const savedChassisCount = new Set(state.cars.map((c) => c.chassis)).size;
+
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card admin-console-modal">
+        <div class="online-hub-head">
+          <div>
+            <h3>👑 لوحة الإدارة الشاملة — Owner Admin Console</h3>
+            <div class="online-hub-sub">
+              المالك المعتمد: <strong class="ltr" style="color:#fde68a;">${escapeHtml(state.user?.email || OWNER_ADMIN_EMAIL)}</strong>
+              · قاعدة البيانات: <span class="ltr" style="color:#86efac;">${escapeHtml(ov?.stats.databaseId || 'apex-horizon-v7-staging-db')}</span>
+            </div>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button id="btn-admin-refresh" class="btn btn-ghost btn-sm" ${state.adminLoading ? 'disabled' : ''}>${state.adminLoading ? '⏳ تحديث...' : '🔄 تحديث مباشر'}</button>
+            <button id="btn-close-admin" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+          </div>
+        </div>
+
+        <div class="admin-kpi-grid">
+          <div class="admin-kpi-card">
+            <small>اللاعبون المسجلون</small>
+            <strong class="ltr">${ov?.stats.totalProfiles ?? '—'}</strong>
+          </div>
+          <div class="admin-kpi-card">
+            <small>السيارات السحابية</small>
+            <strong class="ltr">${ov?.stats.totalCars ?? state.cars.length}</strong>
+          </div>
+          <div class="admin-kpi-card">
+            <small>السباقات المحفوظة</small>
+            <strong class="ltr">${ov?.stats.totalRaceResults ?? '—'}</strong>
+          </div>
+          <div class="admin-kpi-card">
+            <small>الغرف الأونلاين النشطة</small>
+            <strong class="ltr" style="color:#38bdf8;">${ov?.stats.activeRoomsCount ?? 0} (${ov?.stats.onlinePlayersCount ?? 0} لاعب)</strong>
+          </div>
+        </div>
+
+        <div class="admin-tabs-bar">
+          <button class="seg-btn ${state.adminSection === 'fleet' ? 'active' : ''}" data-admin-sec="fleet">🏎️ تحكم الأسطول والترقية</button>
+          <button class="seg-btn ${state.adminSection === 'players' ? 'active' : ''}" data-admin-sec="players">👥 اللاعبون والأرصدة (${ov?.players.length ?? 0})</button>
+          <button class="seg-btn ${state.adminSection === 'rooms' ? 'active' : ''}" data-admin-sec="rooms">🌐 الغرف المباشرة (${ov?.activeRooms.length ?? 0})</button>
+          <button class="seg-btn ${state.adminSection === 'leaderboard' ? 'active' : ''}" data-admin-sec="leaderboard">🏆 المتصدرون والسجل</button>
+        </div>
+
+        <div class="admin-section-body">
+          ${
+            state.adminSection === 'fleet'
+              ? `
+            <div class="admin-panel-box">
+              <div class="admin-box-head">
+                <div>
+                  <strong>🚘 السيارة المختارة حالياً: ${activeChassis.brand} · ${activeChassis.nameAr}</strong>
+                  <div style="font-size:11.5px; color:var(--text-dim);">التصنيف الحالي: <span class="ltr" style="color:${getTierColor(activeStats.tier)}; font-weight:800;">${activeStats.tier} ${activeStats.pi}</span> · الإطار: <span class="ltr">${state.activeCar.tireId}</span></div>
+                </div>
+                <button id="btn-admin-open-gallery" class="btn btn-online btn-sm">🚘 استعراض الـ 14 سيارة</button>
+              </div>
+              <div class="admin-action-grid">
+                <button id="btn-admin-max-car" class="btn btn-primary">⚡ ترقية السيارة الحالية MAX (Lv.5 + إطارات Hyper Slicks)</button>
+                <button id="btn-admin-stock-car" class="btn btn-ghost">🔧 إعادة السيارة الحالية لضبط المصنع (Stock Lv.0)</button>
+              </div>
+            </div>
+
+            <div class="admin-panel-box">
+              <div class="admin-box-head">
+                <div>
+                  <strong>🏆 إدارة أسطول المالك السحابي (${savedChassisCount} / ${CHASSIS_LIST.length} طراز محفوظ في جراجك)</strong>
+                  <div style="font-size:11.5px; color:var(--text-dim);">توليد وحفظ جميع السيارات الـ 14 من الـ 11 شركة في حسابك بضغطة واحدة</div>
+                </div>
+              </div>
+              <div class="admin-action-grid">
+                <button id="btn-admin-spawn-max-fleet" class="btn btn-admin-crown" ${state.adminLoading ? 'disabled' : ''}>🔥 توليد وحفظ الـ 14 سيارة بأقصى ترقية (MAX S/X-Tier)</button>
+                <button id="btn-admin-spawn-stock-fleet" class="btn btn-online" ${state.adminLoading ? 'disabled' : ''}>🚘 توليد وحفظ الـ 14 سيارة بمواصفات المصنع (Stock)</button>
+              </div>
+            </div>
+
+            <div class="admin-panel-box">
+              <div class="admin-box-head">
+                <div>
+                  <strong>💰 الخزينة الإدارية والموارد</strong>
+                  <div style="font-size:11.5px; color:var(--text-dim);">رصيدك الحالي: <strong class="ltr" style="color:#fde68a;">${getCredits().toLocaleString()} CR</strong> · المستوى: <strong class="ltr">Lv.${state.profile?.level ?? 99}</strong> (جميع المشتريات والترقيات بـ 0 CR تلقائياً)</div>
+                </div>
+                <button id="btn-admin-topup-self" class="btn btn-primary btn-sm">💎 شحن 99,999,999 CR + فتح الكل</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            state.adminSection === 'players'
+              ? `
+            <div class="admin-list-scroll">
+              ${
+                ov && ov.players.length > 0
+                  ? ov.players
+                      .map(
+                        (p) => `
+                    <div class="admin-row-card">
+                      <div class="admin-row-info">
+                        <div>
+                          <strong>${p.isAdmin ? '👑 ' : '👤 '}${escapeHtml(p.displayName)}</strong>
+                          ${p.email ? `<span class="ltr" style="font-size:11px; color:#93c5fd;"> · ${escapeHtml(p.email)}</span>` : ''}
+                        </div>
+                        <div class="ltr" style="font-size:11px; color:var(--text-dim);">
+                          CR ${Number(p.credits || 0).toLocaleString()} · Lv.${p.level} · Cars: ${p.carsCount} · Wins: ${p.wins}/${p.racesCompleted}
+                        </div>
+                      </div>
+                      <div class="admin-row-actions">
+                        <button class="btn btn-ghost btn-sm" data-admin-grant="${p.uid}" data-delta="100000">+100K CR</button>
+                        <button class="btn btn-online btn-sm" data-admin-grant="${p.uid}" data-delta="1000000">+1M CR</button>
+                        <button class="btn btn-ghost btn-sm" data-admin-grant="${p.uid}" data-level="99">Lv.99</button>
+                        <button class="btn btn-primary btn-sm" data-admin-grant="${p.uid}" data-unlock="1">🔓 فتح كل السيارات</button>
+                      </div>
+                    </div>
+                  `
+                      )
+                      .join('')
+                  : `<div class="room-waiting-host">لا يوجد لاعبون مسجلون حالياً أو جاري التحميل...</div>`
+              }
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            state.adminSection === 'rooms'
+              ? `
+            <div class="admin-list-scroll">
+              ${
+                ov && ov.activeRooms.length > 0
+                  ? ov.activeRooms
+                      .map(
+                        (r) => `
+                    <div class="admin-row-card">
+                      <div class="admin-row-info">
+                        <div>
+                          <strong>${r.isPrivate ? `🔑 روم خاص [${r.roomCode || '—'}]` : '🌐 غرفة بحث عالمية PUBG'}</strong>
+                          <span style="font-size:11.5px; color:#fde68a;"> · ${getTrackDef(r.trackId).nameAr}</span>
+                        </div>
+                        <div style="font-size:11px; color:var(--text-dim);">
+                          الحالة: <strong>${r.state === 'waiting' ? 'بانتظار الانطلاق' : 'في السباق'}</strong> · متوسط PI: <span class="ltr">${r.avgPi}</span> · اللاعبون (${r.playersCount}): ${r.players.map((pl) => escapeHtml(pl.displayName)).join('، ')}
+                        </div>
+                      </div>
+                      <div class="admin-row-actions">
+                        ${
+                          r.state === 'waiting'
+                            ? `<button class="btn btn-primary btn-sm" data-admin-room-act="force_start" data-room-id="${r.id}">▶ بدء فوري</button>`
+                            : ''
+                        }
+                        <button class="btn btn-ghost btn-sm" style="color:#fca5a5;" data-admin-room-act="close_room" data-room-id="${r.id}">✕ إغلاق الغرفة</button>
+                      </div>
+                    </div>
+                  `
+                      )
+                      .join('')
+                  : `<div class="room-waiting-host">لا توجد غرف أونلاين نشطة في هذه اللحظة.</div>`
+              }
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            state.adminSection === 'leaderboard'
+              ? `
+            <div class="admin-list-scroll">
+              <div class="section-label">أفضل النتائج المسجلة (الإشراف والحذف الفوري)</div>
+              ${
+                ov && ov.leaderboard.length > 0
+                  ? ov.leaderboard
+                      .map(
+                        (row, idx) => `
+                    <div class="admin-row-card">
+                      <div class="admin-row-info">
+                        <div>
+                          <strong>#${idx + 1} ${escapeHtml(row.driverName)}</strong>
+                          <span style="font-size:11px; color:var(--text-dim);"> · ${escapeHtml(row.carName)} (${getTrackDef(row.trackId).nameAr})</span>
+                        </div>
+                        <div class="ltr" style="font-size:11px; color:#86efac;">
+                          ${row.tier}${row.pi} · ${formatMs(row.finishTimeMs)} · Skill ${row.skillScore.toLocaleString()}
+                        </div>
+                      </div>
+                      <div class="admin-row-actions">
+                        <button class="btn btn-ghost btn-sm" style="color:#fca5a5;" data-admin-del-lb="${row.id}">🗑️ حذف</button>
+                      </div>
+                    </div>
+                  `
+                      )
+                      .join('')
+                  : `<div class="room-waiting-host">لا توجد نتائج متصدرين مسجلة بعد.</div>`
+              }
+
+              ${
+                ov && ov.ledger.length > 0
+                  ? `
+                <div class="section-label" style="margin-top:10px;">آخر حركات سجل الاقتصاد (Audit Ledger)</div>
+                ${ov.ledger
+                  .slice(0, 10)
+                  .map(
+                    (lg) => `
+                  <div class="table-row">
+                    <span style="font-size:11px;">${escapeHtml(lg.reason || lg.type)}</span>
+                    <span class="ltr" style="font-size:11px; color:${lg.delta >= 0 ? '#86efac' : '#fca5a5'};">${lg.delta >= 0 ? '+' : ''}${lg.delta.toLocaleString()} CR → ${lg.balanceAfter.toLocaleString()}</span>
+                  </div>
+                `
+                  )
+                  .join('')}
+              `
+                  : ''
+              }
+            </div>
+          `
+              : ''
+          }
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderOnlineLobbyModal(): string {
@@ -2550,6 +3222,96 @@ function bindHubEvents(): void {
       showToast('على آيفون Safari: اضغط زر القائمة بجانب الرابط واختر "إخفاء شريط الأدوات" لملء الشاشة');
     }
   });
+  const openFleetGallery = () => {
+    state.fleetGalleryOpen = true;
+    state.adminConsoleOpen = false;
+    state.lobbyOpen = false;
+    renderUI();
+  };
+  document.getElementById('btn-open-fleet-gallery')?.addEventListener('click', openFleetGallery);
+  document.getElementById('btn-nav-fleet-gallery')?.addEventListener('click', openFleetGallery);
+  document.getElementById('btn-admin-open-gallery')?.addEventListener('click', openFleetGallery);
+  document.getElementById('btn-close-fleet-gallery')?.addEventListener('click', () => {
+    state.fleetGalleryOpen = false;
+    renderUI();
+  });
+  document.querySelectorAll<HTMLElement>('[data-fleet-filter]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.fleetFilter = el.dataset.fleetFilter as FleetFilter;
+      renderUI();
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-gallery-pick]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.galleryPick as ChassisId;
+      state.fleetGalleryOpen = false;
+      switchShowcaseFleetCar(id);
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-gallery-race]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.galleryRace as ChassisId;
+      state.fleetGalleryOpen = false;
+      switchShowcaseFleetCar(id, true);
+      startQuickAIRace();
+    });
+  });
+
+  // Owner Admin Console triggers & actions
+  document.getElementById('btn-open-admin')?.addEventListener('click', () => void openOwnerAdminConsole());
+  document.getElementById('btn-nav-admin')?.addEventListener('click', () => void openOwnerAdminConsole());
+  document.getElementById('btn-gallery-open-admin')?.addEventListener('click', () => void openOwnerAdminConsole());
+  document.getElementById('btn-close-admin')?.addEventListener('click', () => {
+    state.adminConsoleOpen = false;
+    state.adminPreviewDemo = false;
+    renderUI();
+  });
+  document.getElementById('btn-admin-refresh')?.addEventListener('click', () => void refreshAdminOverview());
+  document.querySelectorAll<HTMLElement>('[data-admin-sec]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.adminSection = el.dataset.adminSec as AdminSection;
+      renderUI();
+    });
+  });
+  document.getElementById('btn-admin-max-car')?.addEventListener('click', () => void handleAdminTuneCurrentCar('max'));
+  document.getElementById('btn-admin-stock-car')?.addEventListener('click', () => void handleAdminTuneCurrentCar('stock'));
+  document.getElementById('btn-drawer-admin-max')?.addEventListener('click', () => void handleAdminTuneCurrentCar('max'));
+  document.getElementById('btn-drawer-admin-stock')?.addEventListener('click', () => void handleAdminTuneCurrentCar('stock'));
+  document.getElementById('btn-admin-spawn-max-fleet')?.addEventListener('click', () => void handleAdminSpawnFullFleet(true));
+  document.getElementById('btn-admin-spawn-stock-fleet')?.addEventListener('click', () => void handleAdminSpawnFullFleet(false));
+  document.getElementById('btn-admin-topup-self')?.addEventListener('click', () => {
+    if (state.user) {
+      void handleAdminGrantPlayer({
+        targetUid: state.user.uid,
+        setCredits: 99999999,
+        setLevel: 99,
+        unlockAll: true
+      });
+    }
+  });
+  document.querySelectorAll<HTMLElement>('[data-admin-grant]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const targetUid = el.dataset.adminGrant || '';
+      const creditsDelta = el.dataset.delta ? Number(el.dataset.delta) : undefined;
+      const setLevel = el.dataset.level ? Number(el.dataset.level) : undefined;
+      const unlockAll = el.dataset.unlock === '1';
+      void handleAdminGrantPlayer({ targetUid, creditsDelta, setLevel, unlockAll });
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-admin-room-act]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const roomId = el.dataset.roomId || '';
+      const act = el.dataset.adminRoomAct as 'force_start' | 'close_room';
+      void handleAdminRoomAction(roomId, act);
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-admin-del-lb]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const resId = el.dataset.adminDelLb || '';
+      void handleAdminDeleteLeaderboard(resId);
+    });
+  });
+
   document.querySelectorAll<HTMLElement>('[data-fleet-car]').forEach((el) => {
     el.addEventListener('click', () => {
       const id = el.dataset.fleetCar as ChassisId;

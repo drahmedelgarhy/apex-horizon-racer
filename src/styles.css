@@ -2414,3 +2414,292 @@ body,
     font-size: 24px;
   }
 }
+
+/* ─── APEX HORIZON v9.1: 14-Car Visual Showroom Gallery & Owner Admin Console ─── */
+.btn-admin-crown {
+  background: linear-gradient(135deg, #facc15, #d97706);
+  border: 1px solid #fef08a;
+  color: #090d16;
+  font-weight: 900;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.35);
+}
+.btn-admin-crown:hover {
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+}
+
+.btn-fleet-highlight {
+  background: linear-gradient(135deg, rgba(232, 198, 134, 0.24), rgba(15, 23, 42, 0.88));
+  border: 1px solid rgba(232, 198, 134, 0.6);
+  color: #fde68a;
+  font-weight: 800;
+}
+.btn-fleet-highlight:hover {
+  background: linear-gradient(135deg, rgba(232, 198, 134, 0.38), rgba(15, 23, 42, 0.92));
+}
+
+.fleet-gallery-btn {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  background: linear-gradient(135deg, #f59e0b, #b45309);
+  color: #fffbeb;
+  font-family: 'Cairo', sans-serif;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(245, 158, 11, 0.28);
+}
+.fleet-gallery-btn:hover {
+  background: linear-gradient(135deg, #fbbf24, #d97706);
+}
+
+.fleet-gallery-modal {
+  width: min(980px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: linear-gradient(155deg, rgba(10, 15, 28, 0.97), rgba(6, 9, 18, 0.99));
+  border: 1px solid rgba(232, 198, 134, 0.42);
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.75);
+}
+
+.fleet-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fleet-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.fleet-gallery-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  transition: border-color 0.18s ease, transform 0.18s ease;
+}
+.fleet-gallery-card:hover {
+  border-color: rgba(232, 198, 134, 0.52);
+}
+.fleet-gallery-card.active {
+  border-color: #facc15;
+  background: linear-gradient(145deg, rgba(250, 204, 21, 0.12), rgba(15, 23, 42, 0.88));
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.18);
+}
+
+.fleet-card-swatch-bar {
+  height: 5px;
+  border-radius: 999px;
+  margin-bottom: 2px;
+}
+
+.fleet-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fleet-card-brand {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--lux-champagne);
+}
+.fleet-card-title {
+  margin: 1px 0 0;
+  font-size: 14px;
+  color: #f8fafc;
+}
+.fleet-card-en {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.fleet-card-specs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.fleet-card-mini-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(6, 9, 17, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  text-align: center;
+}
+.fleet-card-mini-bars small {
+  display: block;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+.fleet-card-mini-bars strong {
+  font-size: 11px;
+  color: #fde68a;
+}
+
+.fleet-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+.fleet-status-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.fleet-status-tag.owned {
+  background: rgba(34, 197, 94, 0.15);
+  color: #86efac;
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+.fleet-status-tag.locked {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+}
+.fleet-card-btns {
+  display: flex;
+  gap: 5px;
+}
+
+/* Owner Admin Console Modal */
+.admin-console-modal {
+  width: min(860px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: linear-gradient(155deg, rgba(12, 16, 28, 0.98), rgba(6, 9, 17, 0.99));
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.8), 0 0 32px rgba(250, 204, 21, 0.12);
+}
+
+.admin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.admin-kpi-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(250, 204, 21, 0.07);
+  border: 1px solid rgba(250, 204, 21, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.admin-kpi-card small {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.admin-kpi-card strong {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 19px;
+  color: #fef08a;
+}
+
+.admin-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.admin-tabs-bar .seg-btn {
+  flex: 1 1 auto;
+}
+
+.admin-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-panel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: rgba(15, 23, 42, 0.66);
+  border: 1px solid rgba(232, 198, 134, 0.26);
+}
+.admin-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.admin-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.admin-list-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 330px;
+  overflow-y: auto;
+}
+.admin-row-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+@media (max-width: 640px) {
+  .admin-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .admin-action-grid {
+    grid-template-columns: 1fr;
+  }
+  .fleet-gallery-btn {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+}

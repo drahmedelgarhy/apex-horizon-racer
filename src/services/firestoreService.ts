@@ -11,6 +11,9 @@ import type { CarBuild, TrackId, UpgradeLevels } from '../game/catalog';
 
 export interface DriverProfile {
   uid: string;
+  email?: string;
+  isAdmin?: boolean;
+  role?: 'owner_admin' | 'driver' | string;
   displayName: string;
   credits: number;
   xp: number;
@@ -40,6 +43,67 @@ export interface RaceResultRecord {
   xpEarned: number;
   isOnline: boolean;
   opponentsCount: number;
+}
+
+export interface AdminActiveRoomSummary {
+  id: string;
+  isPrivate: boolean;
+  roomCode: string | null;
+  trackId: TrackId;
+  state: string;
+  avgPi: number;
+  playersCount: number;
+  players: Array<{
+    uid: string;
+    displayName: string;
+    chassis: string;
+    pi: number;
+    isGuest: boolean;
+  }>;
+}
+
+export interface AdminPlayerRow extends DriverProfile {
+  carsCount: number;
+  updatedAtMs: number;
+}
+
+export interface AdminLedgerRow {
+  id: string;
+  uid: string;
+  type: string;
+  delta: number;
+  balanceAfter: number;
+  reason: string;
+  createdAtMs: number;
+}
+
+export interface AdminOverviewData {
+  stats: {
+    totalProfiles: number;
+    totalCars: number;
+    totalRaceResults: number;
+    activeRoomsCount: number;
+    onlinePlayersCount: number;
+    databaseId: string;
+  };
+  activeRooms: AdminActiveRoomSummary[];
+  players: AdminPlayerRow[];
+  leaderboard: Array<{
+    id: string;
+    ownerId: string;
+    driverName: string;
+    trackId: TrackId;
+    carName: string;
+    chassis: string;
+    pi: number;
+    tier: string;
+    finishTimeMs: number;
+    position: number;
+    skillScore: number;
+    isOnline: boolean;
+    createdAtMs: number;
+  }>;
+  ledger: AdminLedgerRow[];
 }
 
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -81,10 +145,14 @@ export async function setActiveCar(carId: string): Promise<void> {
   });
 }
 
-export async function createCarBuild(name?: string, paintColor?: string): Promise<CarBuild> {
+export async function createCarBuild(name?: string, paintColor?: string, presetCar?: CarBuild): Promise<CarBuild> {
   const res = await apiFetch<{ car: CarBuild }>('/api/cars', {
     method: 'POST',
-    body: JSON.stringify({ name, bodyConfig: paintColor ? { paintColor } : undefined })
+    body: JSON.stringify({
+      name,
+      bodyConfig: paintColor ? { paintColor } : undefined,
+      presetCar
+    })
   });
   return res.car;
 }
@@ -96,6 +164,7 @@ export async function saveCarBuild(car: CarBuild): Promise<CarBuild> {
       name: car.name,
       chassis: car.chassis,
       tireId: car.tireId,
+      upgrades: car.upgrades,
       bodyConfig: car.bodyConfig
     })
   });
@@ -163,6 +232,58 @@ export async function finishRaceSessionApi(payload: {
   return apiFetch('/api/races/finish', {
     method: 'POST',
     body: JSON.stringify(payload)
+  });
+}
+
+// ─── Owner Admin Console Client APIs ─────────────────────────────────────────
+
+export async function fetchAdminOverviewApi(): Promise<AdminOverviewData> {
+  return apiFetch<AdminOverviewData>('/api/admin/overview');
+}
+
+export async function adminTuneCarApi(carId: string, mode: 'max' | 'stock'): Promise<{ car: CarBuild }> {
+  return apiFetch<{ car: CarBuild }>('/api/admin/self/tune-car', {
+    method: 'POST',
+    body: JSON.stringify({ carId, mode })
+  });
+}
+
+export async function adminSpawnAllFleetApi(
+  presets: CarBuild[],
+  maxed: boolean
+): Promise<{ profile: DriverProfile; cars: CarBuild[] }> {
+  return apiFetch<{ profile: DriverProfile; cars: CarBuild[] }>('/api/admin/self/spawn-fleet', {
+    method: 'POST',
+    body: JSON.stringify({ presets, maxed })
+  });
+}
+
+export async function adminGrantPlayerApi(payload: {
+  targetUid: string;
+  creditsDelta?: number;
+  setCredits?: number;
+  setLevel?: number;
+  unlockAll?: boolean;
+}): Promise<{ profile: DriverProfile }> {
+  return apiFetch<{ profile: DriverProfile }>('/api/admin/players/grant', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function adminRoomActionApi(
+  roomId: string,
+  action: 'force_start' | 'close_room'
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>('/api/admin/rooms/action', {
+    method: 'POST',
+    body: JSON.stringify({ roomId, action })
+  });
+}
+
+export async function adminDeleteLeaderboardEntryApi(resultId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/admin/leaderboard/${encodeURIComponent(resultId)}`, {
+    method: 'DELETE'
   });
 }
 

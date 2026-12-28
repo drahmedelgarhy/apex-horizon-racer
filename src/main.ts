@@ -2101,7 +2101,7 @@ function scheduleCarThumbnailHydration(): void {
         if (cached) {
           url = cached;
         } else {
-          if (renderedCount >= 3) continue;
+          if (renderedCount >= 1) continue;
           url = showroom.renderCarThumbnail(carObj);
           renderedCount++;
         }
@@ -2115,10 +2115,10 @@ function scheduleCarThumbnailHydration(): void {
     }
 
     if (document.querySelector('img.car-3d-thumb[data-car-thumb]')) {
-      thumbHydrationRaf = requestAnimationFrame(step);
+      thumbHydrationRaf = window.setTimeout(step, 20);
     }
   };
-  thumbHydrationRaf = requestAnimationFrame(step);
+  thumbHydrationRaf = window.setTimeout(step, 20);
 }
 
 function renderCar3DThumbImg(chassisId: ChassisId, alt: string): string {

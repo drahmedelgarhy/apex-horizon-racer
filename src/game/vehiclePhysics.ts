@@ -408,11 +408,12 @@ export class VehiclePhysics {
   private steerAssistEnabled = true;
   private autoTransmission = true;
 
-  // Progressive handbrake / donut / barrier release state
+  // Progressive handbrake / donut / barrier release / post-steer lane settle state
   private rearHbSlipScale = 1.0;
   private donutHoldTime = 0;
   private wallReleaseTimer = 0;
   private lastWallSide = 0;
+  private steerReleaseSettleTimer = 0;
 
   // Brake rotor temperatures (°C) for [FL, FR, RL, RR]
   private readonly brakeTempsC = new Float32Array([
@@ -1181,20 +1182,21 @@ export class VehiclePhysics {
     const rackScale = clamp(13.5 / this.profile.steeringRatio, 0.86, 1.12);
     const lowSpeedLockRad = this.profile.maxSteerDeg * DEG2RAD * rackScale;
 
-    // Lateral-G + optimal front slip envelope at medium & high speed:
-    // Yields ~7.8°–8.8° at 120 km/h, ~4.5°–5.2° at 200 km/h, ~3.2°–3.8° at 280 km/h
-    const ayCap = 36.0;
-    const highSpeedTaper = 1.0 - 0.14 * smoothstep(46, 82, speedMs);
-    const alphaOpt = 0.045 * this.feelConfig.speedSteerAuthority * highSpeedTaper;
-    const highSpeedRackScale = 1.0 + (rackScale - 1.0) * 0.25;
-    const aeroGripIndex = this.profile.downforceCl * (1450 / Math.max(900, this.massKg));
-    const downforceSteerTrim =
-      1.0 /
-      (1.0 + Math.max(0, aeroGripIndex - 0.85) * 0.28 * smoothstep(26, 58, speedMs));
+    // Physics-grounded Lateral-G + optimal front slip envelope:
+    // Bounded by each vehicle's actual tire mu + aerodynamic downforce at current speed so holding Left/Right
+    // carves corners at 100% peak tire grip without over-saturating into accidental high-speed spinouts.
+    const aeroDownforceAccel = (this.downforceCoeff * speedMs * speedMs) / Math.max(400, this.massKg);
+    const ayGripPhys =
+      (this.baseTireMu * WEIGHT_GRAVITY + aeroDownforceAccel) *
+      this.feelConfig.speedSteerAuthority *
+      1.26;
+    const ayCap = clamp(ayGripPhys, 16.5, 34.0);
+    const highSpeedTaper = 1.0 - 0.14 * smoothstep(46, 86, speedMs);
+    const alphaOpt = 0.056 * this.feelConfig.speedSteerAuthority * highSpeedTaper;
+    const highSpeedRackScale = 1.0 + (rackScale - 1.0) * 0.30;
     const envRad =
-      (Math.atan((ayCap * this.wheelbase) / (speedMs * speedMs + 18.0)) + alphaOpt) *
-      highSpeedRackScale *
-      downforceSteerTrim;
+      (Math.atan((ayCap * this.wheelbase) / (speedMs * speedMs + 16.0)) + alphaOpt) *
+      highSpeedRackScale;
 
     const baseMaxRad = Math.min(lowSpeedLockRad, envRad);
 
@@ -1573,33 +1575,41 @@ export class VehiclePhysics {
       this.pedalThrottle = moveToward(
         this.pedalThrottle,
         rawThrottle,
-        subDt * (rawThrottle > this.pedalThrottle ? 14.5 : 19.0)
+        subDt * (rawThrottle > this.pedalThrottle ? 16.0 : 28.0)
       );
       this.pedalBrake = moveToward(
         this.pedalBrake,
         rawBrake,
-        subDt * (rawBrake > this.pedalBrake ? 14.0 : 19.0)
+        subDt * (rawBrake > this.pedalBrake ? 16.0 : 24.0)
       );
       this.handbrakeLerp = moveToward(
         this.handbrakeLerp,
         handbrake ? 1 : 0,
-        subDt * (handbrake ? 16.5 : 8.5)
+        subDt * (handbrake ? 16.5 : 10.5)
       );
 
       const isZeroSteer = Math.abs(steerInput) < 0.02;
+      const isReversingSteerDir =
+        !isZeroSteer &&
+        Math.abs(this.smoothSteer) > 0.05 &&
+        Math.sign(steerInput) !== Math.sign(this.smoothSteer);
       const isReturningToCenter =
         isZeroSteer ||
+        isReversingSteerDir ||
         (Math.sign(steerInput) === Math.sign(this.smoothSteer) &&
           Math.abs(steerInput) < Math.abs(this.smoothSteer));
       const baseHz = isReturningToCenter
-        ? feel.steerReturnHz * (isZeroSteer ? 1.24 : 1.05)
+        ? feel.steerReturnHz * (isZeroSteer ? 1.28 : isReversingSteerDir ? 1.18 : 1.06)
         : feel.steerRiseHz;
       const steerHz = baseHz * this.steerResponseFactor;
       const expAlpha = 1 - Math.exp(-steerHz * subDt);
       const nextSteerExp = this.smoothSteer + (steerInput - this.smoothSteer) * expAlpha;
-      // Physical steering rack slew-rate cap prevents instantaneous high-speed tire shock
-      const maxRackSlew = (0.50 * steerHz + 1.9) * subDt;
+      // Responsive hydraulic/electric power-steering rack slew cap (prevents step-shock without sluggish lag)
+      const maxRackSlew = (0.95 * steerHz + 5.2) * subDt;
       this.smoothSteer = moveToward(this.smoothSteer, nextSteerExp, maxRackSlew);
+      if (isZeroSteer && Math.abs(this.smoothSteer) < 0.004) {
+        this.smoothSteer = 0;
+      }
 
       const speedSub = Math.hypot(this.vx, this.vy);
       const vxAbs = Math.abs(this.vx);
@@ -1615,8 +1625,16 @@ export class VehiclePhysics {
 
       const driverWheelRad = this.smoothSteer * maxWheelRad;
 
-      // Physical pneumatic + mechanical caster self-aligning effect during slides (never auto-drives)
+      if (!isZeroSteer) {
+        this.steerReleaseSettleTimer = 1.05;
+      } else if (this.steerReleaseSettleTimer > 0) {
+        this.steerReleaseSettleTimer = Math.max(0, this.steerReleaseSettleTimer - subDt);
+      }
+
+      // Physical pneumatic + mechanical caster self-aligning effect during slides,
+      // plus brief 1.0s driver wrist lane-leveling when releasing digital steering buttons (respects steerAssist & feelProfile)
       let casterOffsetRad = 0;
+      let laneLevelOffsetRad = 0;
       const betaSubDeg = Math.abs(betaSub) * RAD2DEG;
       if (
         !this.isAirborne &&
@@ -1632,8 +1650,30 @@ export class VehiclePhysics {
         casterOffsetRad =
           assistGain * slideBlend * clamp(betaFront - driverWheelRad, -0.26, 0.26);
       }
+      if (
+        this.steerAssistEnabled &&
+        isZeroSteer &&
+        this.steerReleaseSettleTimer > 0 &&
+        !this.isAirborne &&
+        !isDonutCommand &&
+        this.handbrakeLerp < 0.12 &&
+        this.vx > 3.5 &&
+        betaSubDeg < 11.5 &&
+        Math.abs(this.psi) < 0.52
+      ) {
+        const feelSettle =
+          this.feelProfile === 'comfort' ? 1.0 : this.feelProfile === 'sport' ? 0.90 : 0.30;
+        const timerFade = smoothstep(0.0, 0.22, this.steerReleaseSettleTimer);
+        const slipFade = 1.0 - smoothstep(7.5, 11.5, betaSubDeg);
+        const rLevel = clamp(-this.psi * 7.8 * feelSettle * timerFade * slipFade, -1.45, 1.45);
+        laneLevelOffsetRad = clamp(
+          Math.atan((rLevel * this.wheelbase) / Math.max(5.0, this.vx)),
+          -maxWheelRad * 0.98,
+          maxWheelRad * 0.98
+        );
+      }
 
-      const deltaCenter = clamp(driverWheelRad + casterOffsetRad, -0.58, 0.58);
+      const deltaCenter = clamp(driverWheelRad + casterOffsetRad + laneLevelOffsetRad, -0.58, 0.58);
       this.lastFrontWheelRad = deltaCenter;
 
       // Ackermann front wheel geometry (+ = steered right)
@@ -1675,7 +1715,7 @@ export class VehiclePhysics {
       if (canDrive && !this.isAirborne) {
         if (this.gear === -1) {
           if (this.pedalBrake > 0.05 || this.vx < -0.25) isReversing = true;
-          if (this.pedalBrake > 0 && this.vx > -22) {
+          if (this.pedalBrake > 0.01 && this.vx > -22) {
             const revTorqueForce =
               (-effectiveEngineTorque *
                 REVERSE_RATIO *
@@ -1687,6 +1727,9 @@ export class VehiclePhysics {
             const revPullFloor =
               -this.massKg * 13.5 * this.pedalBrake * (1 - clamp(Math.abs(this.vx) / 26, 0, 0.62));
             rawDriveForceN = Math.min(revTorqueForce, revPullFloor);
+          } else if (this.vx < -0.15) {
+            // Releasing Reverse button smoothly slows reverse motion via engine compression
+            engineCoastDragN = -this.massKg * 1.45 * smoothstep(0.12, 1.5, Math.abs(this.vx));
           }
           if (this.pedalThrottle > 0 && this.vx < -0.1) {
             rawFootBrakeN = this.brakeForceMaxN * this.pedalThrottle * 1.15;
@@ -1701,12 +1744,16 @@ export class VehiclePhysics {
                 DRIVETRAIN_EFF *
                 this.pedalThrottle) /
               WHEEL_RADIUS_REAR;
-          } else if (this.vx > 3.0) {
-            // Engine compression braking on throttle lift-off (enables natural FWD/mid-corner lift-off tuck-in!)
+          } else if (this.vx > 0.15) {
+            // Continuous driven-axle engine compression braking down to rest (preserves FWD lift-off tuck-in!)
+            const gearBrakeScale = clamp(activeRatio / 1.85, 0.78, 1.42);
             engineCoastDragN =
-              this.massKg * (0.45 + 1.35 * this.rpmNorm) * smoothstep(3.0, 14.0, this.vx);
+              this.massKg *
+              (1.15 + 1.45 * this.rpmNorm) *
+              gearBrakeScale *
+              smoothstep(0.12, 1.6, this.vx);
           }
-          if (this.pedalBrake > 0 && this.vx > 0.12) {
+          if (this.pedalBrake > 0 && this.vx > 0.10) {
             rawFootBrakeN = this.brakeForceMaxN * this.pedalBrake;
             isBraking = true;
           }
@@ -1757,8 +1804,8 @@ export class VehiclePhysics {
         const speedSign = this.vx >= 0 ? 1 : -1;
         const isStationaryLocked =
           !isDonutCommand &&
-          vxAbs < 0.08 &&
-          Math.abs(this.vy) < 0.08 &&
+          vxAbs < 0.20 &&
+          Math.abs(this.vy) < 0.20 &&
           Math.abs(rawDriveForceN) < 1 &&
           Math.abs(extraPropulsionN) < 1 &&
           this.externalImpulseTimer <= 0;
@@ -1818,8 +1865,8 @@ export class VehiclePhysics {
           this.wFz[3] = clamp(fzRearAxle * 0.5 - dFzLat * this.antiRollRearBias, minWheelFz, maxWheelFz);
 
           // 3) Desired physical bicycle yaw rate & physics-grounded single-wheel outer-front ESC
-          const vChar = 42.0;
-          const understeerDenom = 1.0 + ((vxAbs * vxAbs) / (vChar * vChar)) * 0.34;
+          const vChar = 45.0;
+          const understeerDenom = 1.0 + ((vxAbs * vxAbs) / (vChar * vChar)) * 0.15;
           const rKin = (this.vx * tanD) / (this.wheelbase * understeerDenom);
           const aeroLatG = downforceN / Math.max(1, this.massKg);
           const rMax =
@@ -2098,19 +2145,51 @@ export class VehiclePhysics {
                   ? 0.11 * rawDriveRatio
                   : 0.11 + (rawDriveRatio - 1.0) * 0.52;
 
-              if (!allowRawSpin && rawKappa > feel.tcsSlipThreshold) {
-                // At highway speeds (>32 m/s) in small-angle grip driving, ensure excess megacar wheelspin never destabilizes lane changes
-                const highSpeedGuard =
-                  vxAbs > 31.0 && betaSubDeg < 9.5 ? Math.max(feel.tcsStrength, 0.78) : feel.tcsStrength;
-                const targetKappa =
-                  rawKappa - (rawKappa - feel.tcsSlipThreshold) * highSpeedGuard;
-                const allowedDriveRatio =
-                  targetKappa <= 0.11
-                    ? targetKappa / 0.11
-                    : 1.0 + (targetKappa - 0.11) / 0.52;
-                fxDrive = Math.min(fxDrive, fMax * Math.max(0.96, allowedDriveRatio));
-                wheelTcs = 1;
-                anyTcsActive = true;
+              if (!allowRawSpin) {
+                // Cornering-aware TCS (Bosch / Side-Slip Control):
+                // On straights, allows ~98% fMax rocket acceleration. During medium/high-speed grip cornering in
+                // Comfort & Sport modes, trims excess driven-wheel torque to preserve rear lateral friction-circle
+                // stability (while Pro mode & low-gear hairpins retain authentic RWD power-oversteer!).
+                const steerDemand = clamp(Math.abs(deltaCenter) / Math.max(0.04, maxWheelRad), 0, 1);
+                const latSlideDemand = smoothstep(2.2, 8.5, betaSubDeg);
+                const cornerDemand = Math.max(steerDemand * 0.85, latSlideDemand);
+                const speedCornerBlend =
+                  this.feelProfile === 'comfort'
+                    ? smoothstep(8.0, 18.0, vxAbs)
+                    : this.feelProfile === 'sport'
+                    ? smoothstep(17.0, 27.0, vxAbs)
+                    : 0.15 * smoothstep(28.0, 42.0, vxAbs);
+                const cornerDriveCeiling =
+                  1.0 -
+                  (this.feelProfile === 'comfort' ? 0.44 : this.feelProfile === 'sport' ? 0.36 : 0.10) *
+                    cornerDemand *
+                    speedCornerBlend;
+
+                if (rawDriveRatio > cornerDriveCeiling) {
+                  fxDrive = fMax * cornerDriveCeiling;
+                  wheelTcs = 1;
+                  anyTcsActive = true;
+                }
+
+                const postCornerRatio = fxDrive / fMax;
+                const postCornerKappa =
+                  postCornerRatio <= 1.0
+                    ? 0.11 * postCornerRatio
+                    : 0.11 + (postCornerRatio - 1.0) * 0.52;
+
+                if (postCornerKappa > feel.tcsSlipThreshold) {
+                  const highSpeedGuard =
+                    vxAbs > 26.0 && betaSubDeg < 10.5 ? Math.max(feel.tcsStrength, 0.82) : feel.tcsStrength;
+                  const targetKappa =
+                    postCornerKappa - (postCornerKappa - feel.tcsSlipThreshold) * highSpeedGuard;
+                  const allowedDriveRatio =
+                    targetKappa <= 0.11
+                      ? targetKappa / 0.11
+                      : 1.0 + (targetKappa - 0.11) / 0.52;
+                  fxDrive = Math.min(fxDrive, fMax * Math.max(cornerDriveCeiling, allowedDriveRatio));
+                  wheelTcs = 1;
+                  anyTcsActive = true;
+                }
               }
 
               const postDriveRatio = fxDrive / fMax;
@@ -2217,11 +2296,22 @@ export class VehiclePhysics {
             sumMz += zI * fyChassis - xI * fxChassis;
           }
 
-          // 6) Aerodynamic drag & surface rolling resistance
+          // 6) Aerodynamic drag, surface rolling resistance & natural off-pedal driveline coast-to-stop
           const aeroDragN = this.aeroDragK * vxAbs * vxAbs * speedSign;
           const rollingResN = vxAbs < 0.05 ? 0 : centerSpec.rollRes * staticWeight * speedSign;
+          let coastChassisDragN = 0;
+          if (canDrive && !isDonutCommand && this.pedalThrottle < 0.02 && this.pedalBrake < 0.02 && vxAbs > 0.04) {
+            const coastDecelMps2 = this.gear === -1 ? 2.25 : 2.15;
+            coastChassisDragN =
+              this.massKg *
+              coastDecelMps2 *
+              centerSpec.grip *
+              groundedFrac *
+              smoothstep(0.04, 0.48, vxAbs) *
+              speedSign;
+          }
 
-          let netFx = sumFxChassis + extraPropulsionN - aeroDragN - rollingResN;
+          let netFx = sumFxChassis + extraPropulsionN - aeroDragN - rollingResN - coastChassisDragN;
           let netFy = sumFyChassis;
 
           // Keep instant reverse escape responsive on off-road shoulders
@@ -2267,7 +2357,7 @@ export class VehiclePhysics {
             }
             netFy -= this.vy * this.massKg * 3.2;
           } else if (this.vx > 1.5) {
-            // 7) Natural Tire Carcass Relaxation & Aerodynamic Yaw-Error Damping (zeta ~ 0.80..0.88 at high speed)
+            // 7) Natural Tire Carcass Relaxation & Aerodynamic Yaw-Error Damping (zeta ~ 0.90..0.95 for crisp smooth tracking)
             // Scales strictly with yawInertia, grounded rolling wheels & surface friction; locked skidding front tires have rDes = 0!
             const frontRollingFrac = 1.0 - 0.5 * (this.wLocked[0] + this.wLocked[1]);
             const allRollingFrac =
@@ -2277,7 +2367,7 @@ export class VehiclePhysics {
               this.pedalThrottle > 0.22 ? smoothstep(13.0, 26.0, betaSubDeg) * 0.68 : 0
             );
             const yawDampRate =
-              (2.35 + 0.044 * vxAbs) *
+              (2.95 + 0.052 * vxAbs) *
               centerSpec.grip *
               groundedFrac *
               (0.18 + 0.82 * allRollingFrac) *
@@ -2294,7 +2384,7 @@ export class VehiclePhysics {
                 flickScale;
             }
           } else {
-            mzExtra -= this.yawInertia * 1.4 * this.yawRate;
+            mzExtra -= this.yawInertia * 2.2 * this.yawRate;
           }
 
           // 8) Rigid-body Euler integration in rotating chassis frame (including Coriolis terms!)
@@ -2346,15 +2436,17 @@ export class VehiclePhysics {
             this.vx = -18;
           }
           if (
-            this.gear >= 1 &&
+            this.externalImpulseTimer <= 0 &&
             rawThrottle === 0 &&
-            rawBrake > 0 &&
-            Math.abs(this.vx) < 0.22 &&
-            Math.abs(prevVx) <= 0.25
+            ((rawBrake === 0 && Math.abs(this.vx) < 0.22) ||
+              (this.gear >= 1 && rawBrake > 0 && Math.abs(this.vx) < 0.24 && Math.abs(prevVx) <= 0.28))
           ) {
             this.vx = 0;
             this.vy = 0;
             this.yawRate = 0;
+            if (this.gear === -1 && rawBrake === 0 && this.autoTransmission) {
+              this.gear = 1;
+            }
           }
           if (frame.isLoop && this.vx < 58 && canDrive) {
             this.vx = Math.min(58, this.vx + 28 * subDt);
@@ -2370,7 +2462,7 @@ export class VehiclePhysics {
           this.latAccelSmoothed += (lastLatAccel - this.latAccelSmoothed) * accelFiltAlpha;
 
           if (
-            Math.abs(this.vx) < 0.04 &&
+            Math.abs(this.vx) < 0.06 &&
             Math.abs(rawDriveForceN) < 1 &&
             this.externalImpulseTimer <= 0
           ) {
@@ -2441,19 +2533,21 @@ export class VehiclePhysics {
           if (oppPen > 0) this.d += worstSide * oppPen;
 
           const speedPreHit = Math.hypot(vAlong, vAcross);
+          const wantsSteerAway = steerInput * worstSide < 0;
           const wantsRelease =
-            speedPreHit < 14 && (steerInput * worstSide < 0 || rawBrake > 0.5);
+            wantsSteerAway || (speedPreHit < 14 && rawBrake > 0.5);
 
           if (worstCornerVAcross * worstSide > 0 || wantsRelease) {
             const hitSpeed = Math.max(0, worstCornerVAcross * worstSide);
-            const vAcrossNew =
-              vAcross * worstSide > 0
-                ? wantsRelease
-                  ? -worstSide * 0.25
-                  : -worstSide * Math.min(4.0, Math.abs(vAcross) * 0.18)
-                : wantsRelease
-                ? vAcross
-                : vAcross - worstSide * Math.min(1.6, hitSpeed * 0.18);
+            const vAcrossNew = wantsSteerAway
+              ? -worstSide * clamp(0.45 + speedPreHit * 0.045, 0.45, 2.2)
+              : vAcross * worstSide > 0
+              ? wantsRelease
+                ? -worstSide * 0.25
+                : -worstSide * Math.min(4.0, Math.abs(vAcross) * 0.18)
+              : wantsRelease
+              ? vAcross
+              : vAcross - worstSide * Math.min(1.6, hitSpeed * 0.18);
 
             const grazeRatio = hitSpeed / Math.max(1, speedPreHit);
             const scrapeRate = wantsRelease
@@ -2477,11 +2571,14 @@ export class VehiclePhysics {
             );
 
             if (wantsRelease) {
-              const releaseYaw = -worstSide * 2.2;
+              const releaseYaw =
+                -worstSide * (wantsSteerAway ? clamp(0.85 + speedPreHit * 0.02, 0.85, 1.8) : 1.5);
               this.yawRate = releaseYaw;
-              this.psi = this.wrapAnglePi(
-                this.psi + releaseYaw * Math.min(1, subDt * 6.0) * subDt
-              );
+              if (wantsSteerAway && this.psi * worstSide > -0.045) {
+                this.psi = moveToward(this.psi, -worstSide * 0.05, subDt * 3.2 + 0.035);
+              } else {
+                this.psi = this.wrapAnglePi(this.psi + releaseYaw * subDt);
+              }
             } else {
               this.yawRate = clamp(this.yawRate * 0.35 + glanceDir * yawKickMag, -3.2, 3.2);
               if (

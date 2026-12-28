@@ -78,6 +78,8 @@ export class UnifiedInputManager {
 
   private lastSource: ActiveInputSource = 'keyboard';
   private syntheticPad: SyntheticGamepadState | null = null;
+  private digitalSteerHoldSec = 0;
+  private digitalSteerSign = 0;
 
   // Calibration settings
   private steerSensitivity = 1.0;
@@ -89,22 +91,26 @@ export class UnifiedInputManager {
 
   constructor() {
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('pagehide', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('deviceorientation', this.onDeviceOrientation, { passive: true });
   }
 
   public dispose(): void {
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('pagehide', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('deviceorientation', this.onDeviceOrientation);
-    this.keys.clear();
+    this.onBlur();
   }
 
-  public applySettings(s: DriverSettings): void {
-    this.steerSensitivity = clamp(s.steerSensitivity, 0.6, 1.5);
-    this.steerDeadzone = clamp(s.steerDeadzone, 0.0, 0.20);
-    this.throttleSensitivity = clamp(s.throttleSensitivity, 0.6, 1.5);
-    this.brakeSensitivity = clamp(s.brakeSensitivity, 0.6, 1.5);
-    this.controllerDeadzone = clamp(s.controllerDeadzone, 0.02, 0.25);
-    this.mobileSteerMode = s.mobileSteerMode;
+  public applySettings(s: Partial<DriverSettings>): void {
+    this.steerSensitivity = clamp(Number.isFinite(s.steerSensitivity) ? (s.steerSensitivity as number) : 1.0, 0.6, 1.5);
+    this.steerDeadzone = clamp(Number.isFinite(s.steerDeadzone) ? (s.steerDeadzone as number) : 0.04, 0.0, 0.20);
+    this.throttleSensitivity = clamp(Number.isFinite(s.throttleSensitivity) ? (s.throttleSensitivity as number) : 1.0, 0.6, 1.5);
+    this.brakeSensitivity = clamp(Number.isFinite(s.brakeSensitivity) ? (s.brakeSensitivity as number) : 1.0, 0.6, 1.5);
+    this.controllerDeadzone = clamp(Number.isFinite(s.controllerDeadzone) ? (s.controllerDeadzone as number) : 0.08, 0.02, 0.25);
+    if (s.mobileSteerMode) this.mobileSteerMode = s.mobileSteerMode;
   }
 
   public handleKeyDown(code: string, repeat = false): void {
@@ -131,6 +137,20 @@ export class UnifiedInputManager {
     if (down && (key === 'left' || key === 'right')) {
       this.lastSource = 'touch_buttons';
     }
+  }
+
+  /** Clears all touch button & virtual wheel states (e.g. before HUD DOM re-bind) so no pedal ever sticks */
+  public resetTouchControls(): void {
+    this.touchButtons = {
+      left: false,
+      right: false,
+      gas: false,
+      brake: false,
+      nitro: false,
+      drift: false
+    };
+    this.virtualWheelActive = false;
+    this.virtualWheelSteer = 0;
   }
 
   /** Set normalized virtual steering wheel angle (-1 = -135° left, +1 = +135° right) */
@@ -164,18 +184,17 @@ export class UnifiedInputManager {
     }
   }
 
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.onBlur();
+    }
+  };
+
   private onBlur = (): void => {
     this.keys.clear();
-    this.touchButtons = {
-      left: false,
-      right: false,
-      gas: false,
-      brake: false,
-      nitro: false,
-      drift: false
-    };
-    this.virtualWheelActive = false;
-    this.virtualWheelSteer = 0;
+    this.resetTouchControls();
+    this.digitalSteerHoldSec = 0;
+    this.digitalSteerSign = 0;
   };
 
   private onDeviceOrientation = (e: DeviceOrientationEvent): void => {
@@ -244,12 +263,37 @@ export class UnifiedInputManager {
       rawSteer = applyDeadzoneAndCurve(this.tiltFilteredSteer, Math.max(0.04, this.steerDeadzone), this.steerSensitivity);
       source = 'tilt';
     } else if (this.touchButtons.left || this.touchButtons.right) {
-      rawSteer = (this.touchButtons.right ? 1 : 0) - (this.touchButtons.left ? 1 : 0);
-      rawSteer = clamp(rawSteer * this.steerSensitivity, -1, 1);
+      const btnDir = (this.touchButtons.right ? 1 : 0) - (this.touchButtons.left ? 1 : 0);
+      if (btnDir === 0) {
+        this.digitalSteerHoldSec = 0;
+        this.digitalSteerSign = 0;
+        rawSteer = 0;
+      } else {
+        if (btnDir !== this.digitalSteerSign) {
+          this.digitalSteerSign = btnDir;
+          this.digitalSteerHoldSec = 0;
+        } else {
+          this.digitalSteerHoldSec = Math.min(0.4, this.digitalSteerHoldSec + safeDt);
+        }
+        const holdEnv = 0.46 + 0.54 * clamp(this.digitalSteerHoldSec / 0.26, 0, 1);
+        rawSteer = clamp(btnDir * holdEnv * this.steerSensitivity, -1, 1);
+      }
       source = 'touch_buttons';
     } else if (rawSteer !== 0) {
-      // Keyboard digital steer respects sensitivity ceiling cleanly without exceeding [-1, 1]
-      rawSteer = clamp(rawSteer * clamp(this.steerSensitivity, 0.72, 1.25), -1, 1);
+      // Smooth analog-like progressive hold on keyboard A/D & Left/Right arrows:
+      // micro-taps glide gently across lanes while holding delivers full cornering lock!
+      const kbSign = Math.sign(rawSteer);
+      if (kbSign !== this.digitalSteerSign) {
+        this.digitalSteerSign = kbSign;
+        this.digitalSteerHoldSec = 0;
+      } else {
+        this.digitalSteerHoldSec = Math.min(0.4, this.digitalSteerHoldSec + safeDt);
+      }
+      const holdEnv = 0.46 + 0.54 * clamp(this.digitalSteerHoldSec / 0.26, 0, 1);
+      rawSteer = clamp(rawSteer * holdEnv * clamp(this.steerSensitivity, 0.72, 1.25), -1, 1);
+    } else {
+      this.digitalSteerHoldSec = 0;
+      this.digitalSteerSign = 0;
     }
 
     // 3. Hardware Gamepad / Steering Wheel & Pedals (or Synthetic QA Controller)

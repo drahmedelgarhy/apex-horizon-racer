@@ -1155,6 +1155,16 @@ export class RaceEngine {
     this.inputMgr.setTouchButton(control, active);
   }
 
+  public resetTouchControls(): void {
+    this.touchState.left = false;
+    this.touchState.right = false;
+    this.touchState.gas = false;
+    this.touchState.brake = false;
+    this.touchState.nitro = false;
+    this.touchState.drift = false;
+    this.inputMgr.resetTouchControls();
+  }
+
   public setVirtualWheelSteer(norm: number, active: boolean): void {
     this.inputMgr.setVirtualWheelSteer(norm, active);
   }

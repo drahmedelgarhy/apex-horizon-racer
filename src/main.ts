@@ -1950,15 +1950,39 @@ function bindRaceEvents(): void {
     if (state.finishSummary) await saveRaceOutcome(state.finishSummary);
   });
 
+  // Clear any active touch state before re-binding fresh DOM nodes so controls never latch across HUD re-renders
+  raceEngine?.resetTouchControls();
+
+  document.querySelector('.touch-controls')?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
   document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
     const key = btn.dataset.touch as 'left' | 'right' | 'gas' | 'brake' | 'nitro' | 'drift';
+    let activePointerId: number | null = null;
+
+    const releaseBtn = (e?: PointerEvent) => {
+      if (e && activePointerId !== null && e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      btn.classList.remove('is-pressed');
+      raceEngine?.setTouchControl(key, false);
+    };
+
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      activePointerId = e.pointerId;
+      try {
+        btn.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic pointer events in automated tests work without hardware pointerId capture
+      }
+      btn.classList.add('is-pressed');
       raceEngine?.setTouchControl(key, true);
     });
-    btn.addEventListener('pointerup', () => raceEngine?.setTouchControl(key, false));
-    btn.addEventListener('pointerleave', () => raceEngine?.setTouchControl(key, false));
-    btn.addEventListener('pointercancel', () => raceEngine?.setTouchControl(key, false));
+    btn.addEventListener('pointerup', releaseBtn);
+    btn.addEventListener('pointercancel', releaseBtn);
+    btn.addEventListener('lostpointercapture', releaseBtn);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-shift]').forEach((btn) => {
@@ -2001,10 +2025,15 @@ function bindRaceEvents(): void {
       if (draggingPointerId !== null && e.pointerId === draggingPointerId) {
         draggingPointerId = null;
         raceEngine?.setVirtualWheelSteer(0, false);
+        const ring = document.getElementById('touch-wheel-ring');
+        if (ring) {
+          ring.style.transform = 'rotate(0deg)';
+        }
       }
     };
     wheelPad.addEventListener('pointerup', releaseWheel);
     wheelPad.addEventListener('pointercancel', releaseWheel);
+    wheelPad.addEventListener('lostpointercapture', releaseWheel);
   }
 }
 

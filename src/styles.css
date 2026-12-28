@@ -2909,6 +2909,30 @@ img.car-3d-thumb.ready {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+}
+
+.fleet-cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 12px;
+}
+
+.fleet-card-footer {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fleet-card-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+}
+
+.fleet-card-btns .btn-sm {
+  padding: 5px 9px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 /* 3D Motorsport Arc Tachometer in Race HUD */

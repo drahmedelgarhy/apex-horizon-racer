@@ -23,7 +23,7 @@ export function getStandaloneUrl(): string {
 
 export function normalizeLocalhostIfNeeded(): boolean {
   const url = new URL(window.location.href);
-  if (url.hostname === '127.0.0.1') {
+  if (url.hostname === '127.0.0.1' && !(typeof navigator !== 'undefined' && navigator.webdriver)) {
     url.hostname = 'localhost';
     window.location.replace(url.toString());
     return true;

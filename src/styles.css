@@ -2102,3 +2102,315 @@ body,
 
 
 
+/* ─── APEX HORIZON v9: Online PUBG Hub, 4-Digit Friend Rooms & WhatsApp Invite UI ─── */
+.online-hub-modal {
+  width: min(680px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: linear-gradient(155deg, rgba(10, 15, 28, 0.96), rgba(7, 10, 19, 0.98));
+  border: 1px solid rgba(232, 198, 134, 0.36);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.online-hub-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.online-hub-head h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.online-hub-sub {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+.online-driver-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.online-driver-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 200px;
+}
+.online-driver-field label {
+  font-size: 11px;
+  color: var(--lux-champagne);
+  font-weight: 700;
+}
+.online-text-input {
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(232, 198, 134, 0.35);
+  background: rgba(6, 9, 16, 0.85);
+  color: #f8fafc;
+  font-family: 'Cairo', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  outline: none;
+}
+.online-text-input:focus {
+  border-color: var(--lux-champagne);
+}
+.online-driver-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+.online-car-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: rgba(232, 198, 134, 0.12);
+  border: 1px solid rgba(232, 198, 134, 0.32);
+}
+.online-auth-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: 'Cairo', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.online-auth-chip.ok {
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}
+.online-auth-chip.guest {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+  cursor: pointer;
+}
+
+.online-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.online-mode-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(15, 23, 42, 0.58);
+}
+.online-mode-card.pubg {
+  border-color: rgba(245, 158, 11, 0.38);
+  background: linear-gradient(145deg, rgba(245, 158, 11, 0.11), rgba(13, 18, 32, 0.78));
+}
+.online-mode-card.private {
+  border-color: rgba(56, 189, 248, 0.38);
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.11), rgba(13, 18, 32, 0.78));
+}
+.online-mode-card h4 {
+  margin: 0;
+  font-size: 14.5px;
+  color: #f8fafc;
+}
+.online-mode-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.online-mode-badge {
+  align-self: flex-start;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.online-mode-badge.gold {
+  background: rgba(56, 189, 248, 0.18);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.online-join-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(232, 198, 134, 0.28);
+}
+.online-join-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.online-join-info strong {
+  font-size: 13px;
+}
+.online-join-info span {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.online-join-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.room-code-input {
+  width: 112px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(232, 198, 134, 0.52);
+  background: rgba(5, 8, 15, 0.92);
+  color: #fde68a;
+  font-family: 'Chakra Petch', monospace;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 5px;
+  text-align: center;
+  outline: none;
+}
+
+.room-code-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(232, 198, 134, 0.16), rgba(15, 23, 42, 0.85));
+  border: 1px solid rgba(232, 198, 134, 0.52);
+}
+.room-code-lbl {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.room-code-digits {
+  font-family: 'Chakra Petch', monospace;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: #fde68a;
+  text-shadow: 0 0 18px rgba(245, 158, 11, 0.45);
+}
+.room-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.btn-whatsapp {
+  background: linear-gradient(135deg, #22c55e, #15803d);
+  border: 1px solid rgba(134, 239, 172, 0.65);
+  color: #ffffff;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+}
+.btn-whatsapp:hover {
+  background: linear-gradient(135deg, #4ade80, #16a34a);
+}
+
+.room-host-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.room-setting-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.room-setting-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--lux-champagne);
+}
+.room-track-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.room-track-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(9, 13, 24, 0.78);
+  color: var(--text-dim);
+  font-family: 'Cairo', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.room-track-pill.active {
+  background: linear-gradient(135deg, #e8c686, #d97706);
+  border-color: #fde68a;
+  color: #090d16;
+}
+.room-track-pill:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.online-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+.room-waiting-host {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px dashed rgba(232, 198, 134, 0.4);
+  text-align: center;
+  font-size: 12px;
+  color: #fde68a;
+}
+
+@media (max-width: 640px) {
+  .online-cards-grid {
+    grid-template-columns: 1fr;
+  }
+  .online-driver-meta {
+    align-items: flex-start;
+  }
+  .room-code-digits {
+    font-size: 24px;
+  }
+}

@@ -128,6 +128,47 @@ const SURFACE_LABELS: Record<string, string> = {
   gap: 'قفزة هوائية ✈️'
 };
 
+type LobbyMode = 'menu' | 'public_queue' | 'private_room';
+
+interface LobbyPlayerEntry {
+  uid: string;
+  displayName: string;
+  pi: number;
+  tier: string;
+  slot?: number;
+  chassis?: ChassisId;
+  isGuest?: boolean;
+  isHost?: boolean;
+}
+
+const GUEST_ID_STORAGE_KEY = 'apex_guest_id_v9';
+const DRIVER_NAME_STORAGE_KEY = 'apex_driver_name_v9';
+
+function loadOrCreateGuestId(): string {
+  try {
+    const existing = localStorage.getItem(GUEST_ID_STORAGE_KEY);
+    if (existing && /^guest-[a-zA-Z0-9_-]{6,36}$/.test(existing)) return existing;
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const created = `guest-${hex}`;
+    localStorage.setItem(GUEST_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return `guest-${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
+
+function loadSavedDriverNickname(): string {
+  try {
+    return (localStorage.getItem(DRIVER_NAME_STORAGE_KEY) || '').trim().slice(0, 32);
+  } catch {
+    return '';
+  }
+}
+
 const initialSettings = loadDriverSettings();
 
 const state = {
@@ -141,6 +182,9 @@ const state = {
   mobileStatsExpanded: false,
   user: null as User | null,
   profile: null as DriverProfile | null,
+  guestId: loadOrCreateGuestId(),
+  driverNickname: loadSavedDriverNickname(),
+  activeOnlineUid: '' as string,
   cars: [createStarterCar()] as CarBuild[],
   activeCar: createStarterCar(),
   draftCar: createStarterCar(),
@@ -151,12 +195,19 @@ const state = {
   showExternalLink: false,
   toast: '' as string,
   busy: false,
-  // Lobby / Matchmaking
+  // Lobby / Matchmaking / 4-Digit Friend Rooms
   lobbyOpen: false,
-  lobbyPlayers: [] as Array<{ uid: string; displayName: string; pi: number; tier: string }>,
+  lobbyMode: 'menu' as LobbyMode,
+  lobbyIsPrivate: false,
+  lobbyRoomCode: '' as string,
+  lobbyJoinCodeDraft: '' as string,
+  lobbyHostUid: '' as string,
+  lobbyAiFillEnabled: true,
+  lobbyTrackId: 'sierra_canyon' as TrackId,
+  lobbyPlayers: [] as LobbyPlayerEntry[],
   lobbyAvgPi: 640,
   lobbyTier: 'B',
-  lobbyCountdownS: 6,
+  lobbyCountdownS: 8,
   lobbyAiFill: 7,
   // Race result modal
   activeRaceSessionId: '' as string,
@@ -209,6 +260,12 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
     state.drawerOpen = true;
     state.drawerTab = tab;
     renderUI();
+  },
+  openOnlineHub: () => {
+    openOnlineHubModal();
+  },
+  createPrivateRoom: () => {
+    void startCreatePrivateRoom();
   },
   setChassis: (chassis: ChassisId) => {
     const next = createPresetCarForChassis(chassis, state.activeCar);
@@ -636,36 +693,133 @@ function startFreeRoamDrive(): void {
   });
 }
 
-async function startOnlineMatchmaking(): Promise<void> {
-  const user = await requireUserForSave();
-  if (!user || !state.profile) return;
-  const token = await user.getIdToken();
+function getEffectiveDriverName(): string {
+  const custom = state.driverNickname.trim();
+  if (custom.length > 0) return custom;
+  if (state.profile?.displayName) return state.profile.displayName;
+  if (state.user?.displayName) return state.user.displayName;
+  return 'سائق أبيكس';
+}
+
+function saveDriverNickname(raw: string): void {
+  const clean = raw.replace(/\s+/g, ' ').slice(0, 32);
+  state.driverNickname = clean;
+  try {
+    localStorage.setItem(DRIVER_NAME_STORAGE_KEY, clean.trim());
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function buildRoomInviteUrl(code: string): string {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return `${base}?room=${encodeURIComponent(code)}`;
+}
+
+function buildWhatsAppInviteHref(code: string): string {
+  const trackName = getTrackDef(state.lobbyTrackId).nameAr;
+  const carDef = getChassisDef(state.activeCar.chassis);
+  const url = buildRoomInviteUrl(code);
+  const text = `🏎️ تعال سابقني الآن في APEX HORIZON!\n🗺️ الحلبة: ${trackName}\n🚘 سيارتي: ${carDef.brand} · ${carDef.nameAr}\n🔑 كود الروم: ${code}\n👇 اضغط للانضمام للسباق فوراً:\n${url}`;
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+async function copyRoomInviteToClipboard(): Promise<void> {
+  if (!state.lobbyRoomCode) return;
+  const url = buildRoomInviteUrl(state.lobbyRoomCode);
+  const text = `🏎️ انضم لسباقي في APEX HORIZON!\n🔑 كود الروم: ${state.lobbyRoomCode}\n🔗 الدخول المباشر: ${url}`;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`✅ تم نسخ كود الروم (${state.lobbyRoomCode}) ورابط الدعوة!`);
+  } catch {
+    showToast(`🔑 كود الروم: ${state.lobbyRoomCode}`);
+  }
+}
+
+function openOnlineHubModal(): void {
+  closeSocket();
+  state.lobbyOpen = true;
+  state.lobbyMode = 'menu';
+  state.lobbyIsPrivate = false;
+  state.lobbyRoomCode = '';
+  state.lobbyTrackId = state.selectedTrack;
+  renderUI();
+}
+
+async function buildOnlineAuthAndCarPayload(): Promise<{
+  myUid: string;
+  myName: string;
+  payload: Record<string, unknown>;
+}> {
+  const myName = getEffectiveDriverName();
+  const carClone = structuredClone(state.activeCar);
+  if (state.user) {
+    try {
+      const token = await state.user.getIdToken();
+      const carId =
+        state.activeCar.id && state.activeCar.id !== 'starter-valkyrie'
+          ? state.activeCar.id
+          : state.profile?.activeCarId || state.activeCar.id;
+      return {
+        myUid: state.user.uid,
+        myName,
+        payload: {
+          idToken: token,
+          driverName: myName,
+          carId,
+          carBuild: carClone
+        }
+      };
+    } catch {
+      // Fall back smoothly to instant guest mode if token fetch fails
+    }
+  }
+  return {
+    myUid: state.guestId,
+    myName,
+    payload: {
+      guestId: state.guestId,
+      guestName: myName,
+      driverName: myName,
+      carBuild: carClone
+    }
+  };
+}
+
+async function connectOnlineSocketAndSend(
+  mode: 'public_queue' | 'private_room',
+  messageBuilder: (base: Record<string, unknown>) => Record<string, unknown>
+): Promise<void> {
+  const { myUid, myName, payload } = await buildOnlineAuthAndCarPayload();
   const stats = computeCarStats(state.activeCar);
-  const carId =
-    state.activeCar.id && state.activeCar.id !== 'starter-valkyrie'
-      ? state.activeCar.id
-      : state.profile.activeCarId;
+  state.activeOnlineUid = myUid;
 
   closeSocket();
   state.lobbyOpen = true;
-  state.lobbyPlayers = [{ uid: user.uid, displayName: user.displayName || 'أنت', pi: stats.pi, tier: stats.tier }];
+  state.lobbyMode = mode;
+  state.lobbyIsPrivate = mode === 'private_room';
+  state.lobbyTrackId = state.selectedTrack;
+  state.lobbyPlayers = [
+    {
+      uid: myUid,
+      displayName: myName,
+      pi: stats.pi,
+      tier: stats.tier,
+      chassis: state.activeCar.chassis,
+      isGuest: !state.user,
+      isHost: true
+    }
+  ];
   state.lobbyAvgPi = stats.pi;
   state.lobbyTier = stats.tier;
-  state.lobbyCountdownS = 6;
+  state.lobbyCountdownS = 8;
   state.lobbyAiFill = 7;
   renderUI();
 
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${window.location.host}/ws/race`);
   ws.onopen = () => {
-    ws?.send(
-      JSON.stringify({
-        type: 'JOIN_QUEUE',
-        idToken: token,
-        trackId: state.selectedTrack,
-        carId
-      })
-    );
+    ws?.send(JSON.stringify(messageBuilder(payload)));
   };
   ws.onmessage = (ev) => {
     let msg;
@@ -675,25 +829,34 @@ async function startOnlineMatchmaking(): Promise<void> {
       return;
     }
     if (msg.type === 'LOBBY_UPDATE') {
+      state.lobbyIsPrivate = Boolean(msg.isPrivate);
+      state.lobbyMode = state.lobbyIsPrivate ? 'private_room' : 'public_queue';
+      state.lobbyRoomCode = String(msg.roomCode || '');
+      state.lobbyHostUid = String(msg.hostUid || '');
+      state.lobbyAiFillEnabled = msg.aiFillEnabled !== false;
+      state.lobbyTrackId = (msg.trackId || state.selectedTrack) as TrackId;
       state.lobbyPlayers = msg.players || [];
       state.lobbyAvgPi = msg.avgPi || stats.pi;
       state.lobbyTier = msg.tier || stats.tier;
       state.lobbyAiFill = msg.aiFillCount ?? 7;
       state.lobbyCountdownS = Math.max(0, Math.ceil((msg.countdownMs || 0) / 1000));
       window.clearInterval(lobbyInterval);
-      lobbyInterval = window.setInterval(() => {
-        if (state.lobbyCountdownS > 0) {
-          state.lobbyCountdownS -= 1;
-          renderUI();
-        }
-      }, 1000);
+      if (!state.lobbyIsPrivate && state.lobbyCountdownS > 0) {
+        lobbyInterval = window.setInterval(() => {
+          if (state.lobbyCountdownS > 0) {
+            state.lobbyCountdownS -= 1;
+            renderUI();
+          }
+        }, 1000);
+      }
       renderUI();
     } else if (msg.type === 'RACE_START') {
       window.clearInterval(lobbyInterval);
       state.lobbyOpen = false;
       state.activeRaceSessionId = String(msg.sessionId || '');
-      const peers: OnlinePeerSpec[] = (msg.players || []).filter((p: OnlinePeerSpec) => p.uid !== user.uid);
-      const mySpec = (msg.players || []).find((p: OnlinePeerSpec) => p.uid === user.uid);
+      const activeUid = state.activeOnlineUid || (state.user ? state.user.uid : state.guestId);
+      const peers: OnlinePeerSpec[] = (msg.players || []).filter((p: OnlinePeerSpec) => p.uid !== activeUid);
+      const mySpec = (msg.players || []).find((p: OnlinePeerSpec) => p.uid === activeUid);
       const onlineTrackId = (msg.trackId || state.selectedTrack) as TrackId;
       const onlineLaps = getTrackDef(onlineTrackId).defaultLaps ?? 1;
       launchRace({
@@ -701,7 +864,7 @@ async function startOnlineMatchmaking(): Promise<void> {
         trackId: onlineTrackId,
         laps: onlineLaps,
         playerCar: structuredClone(state.activeCar),
-        playerName: user.displayName || 'أنت',
+        playerName: myName,
         isOnline: true,
         startAtMs: msg.startAt,
         onlinePeers: peers,
@@ -714,13 +877,67 @@ async function startOnlineMatchmaking(): Promise<void> {
       raceEngine?.removeOnlinePeer(String(msg.uid));
     } else if (msg.type === 'ERROR') {
       showToast(String(msg.message || 'خطأ في السباق الأونلاين'));
-      cancelLobby();
+      closeSocket();
+      state.lobbyMode = 'menu';
+      state.lobbyRoomCode = '';
+      renderUI();
     }
   };
   ws.onerror = () => {
-    showToast('تعذّر الاتصال بسيرفر السباقات الأونلاين — جرب سباق AI');
-    cancelLobby();
+    showToast('تعذّر الاتصال بسيرفر السباقات الأونلاين — جرب مجدداً');
+    closeSocket();
+    state.lobbyMode = 'menu';
+    renderUI();
   };
+}
+
+async function startOnlinePubgQueue(): Promise<void> {
+  await connectOnlineSocketAndSend('public_queue', (base) => ({
+    ...base,
+    type: 'JOIN_QUEUE',
+    trackId: state.selectedTrack
+  }));
+}
+
+async function startCreatePrivateRoom(): Promise<void> {
+  state.lobbyAiFillEnabled = true;
+  await connectOnlineSocketAndSend('private_room', (base) => ({
+    ...base,
+    type: 'CREATE_PRIVATE_ROOM',
+    trackId: state.selectedTrack,
+    aiFillEnabled: true
+  }));
+}
+
+async function joinPrivateFriendRoom(rawCode?: string): Promise<void> {
+  const code = (rawCode ?? state.lobbyJoinCodeDraft).replace(/\D+/g, '').slice(0, 4);
+  if (code.length !== 4) {
+    showToast('أدخل كود الغرفة المكون من 4 أرقام أولاً');
+    return;
+  }
+  state.lobbyJoinCodeDraft = code;
+  await connectOnlineSocketAndSend('private_room', (base) => ({
+    ...base,
+    type: 'JOIN_PRIVATE_ROOM',
+    roomCode: code
+  }));
+}
+
+function updatePrivateRoomOptions(patch: { trackId?: TrackId; aiFillEnabled?: boolean }): void {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (patch.trackId) {
+    state.lobbyTrackId = patch.trackId;
+    state.selectedTrack = patch.trackId;
+  }
+  if (typeof patch.aiFillEnabled === 'boolean') {
+    state.lobbyAiFillEnabled = patch.aiFillEnabled;
+  }
+  ws.send(
+    JSON.stringify({
+      type: 'SET_ROOM_OPTIONS',
+      ...patch
+    })
+  );
 }
 
 function closeSocket(): void {
@@ -735,12 +952,24 @@ function closeSocket(): void {
   }
 }
 
+function backToOnlineHubMenu(): void {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
+  }
+  closeSocket();
+  state.lobbyMode = 'menu';
+  state.lobbyRoomCode = '';
+  renderUI();
+}
+
 function cancelLobby(): void {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
   }
   closeSocket();
   state.lobbyOpen = false;
+  state.lobbyMode = 'menu';
+  state.lobbyRoomCode = '';
   renderUI();
 }
 
@@ -818,7 +1047,7 @@ function launchRace(opts: {
         });
         state.finishSummary = summary;
         renderUI();
-        if (state.user) {
+        if (state.user && state.activeRaceSessionId) {
           void saveRaceOutcome(summary);
         }
       },
@@ -1893,48 +2122,255 @@ function renderUI(): void {
         : ''
     }
 
-    ${
-      state.lobbyOpen
-        ? `
-      <div class="modal-backdrop">
-        <div class="modal-card">
-          <h3>🌐 جاري البحث عن لاعبين في فئتك (<span class="ltr" style="color:${getTierColor(state.lobbyTier as CarBuild['tier'])}">${state.lobbyTier} ${state.lobbyAvgPi}</span>)</h3>
-          <div style="font-size:12px; color:var(--text-dim);">نجمع اللاعبين أصحاب التصنيف المتقارب (±95 PI)، وسيتم إكمال المقاعد المتبقية تلقائياً بسيارات AI متكافئة.</div>
-          <div style="font-size:11px; color:#fde68a; background:rgba(232,198,134,0.12); border:1px solid rgba(232,198,134,0.35); padding:6px 10px; border-radius:9px;">
-            ⚖️ قواعد تنافسية موحّدة: نمط الاستجابة <strong>SPORT</strong> ومساعدات الثبات القياسية (ABS / TCS / ESC) مفعّلة لجميع المتسابقين لضمان العدالة.
-          </div>
-          <div style="display:flex; flex-direction:column; gap:6px;">
-            ${state.lobbyPlayers
-              .map(
-                (p) => `
-              <div class="table-row me">
-                <span>👤 ${p.displayName}</span>
-                <span class="ltr">${p.tier}${p.pi}</span>
-              </div>
-            `
-              )
-              .join('')}
-            <div class="table-row">
-              <span>🤖 متسابقو AI متوازنون</span>
-              <span class="ltr">× ${state.lobbyAiFill}</span>
-            </div>
-          </div>
-          <div style="text-align:center; font-family:'Chakra Petch',sans-serif; font-size:28px; color:var(--accent-gold);">
-            الانطلاق خلال ${state.lobbyCountdownS}s
-          </div>
-          <div style="display:flex; gap:8px;">
-            <button id="btn-lobby-go" class="btn btn-primary" style="flex:1;">انطلق الآن</button>
-            <button id="btn-lobby-cancel" class="btn btn-ghost" style="flex:1;">إلغاء</button>
-          </div>
-        </div>
-      </div>
-    `
-        : ''
-    }
+    ${state.lobbyOpen ? renderOnlineLobbyModal() : ''}
   `;
 
   bindHubEvents();
   renderToastOnly();
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderOnlineLobbyModal(): string {
+  const activeStats = computeCarStats(state.activeCar);
+  const activeChassis = getChassisDef(state.activeCar.chassis);
+  const selectedTrackDef = getTrackDef(state.selectedTrack);
+  const roomTrackDef = getTrackDef(state.lobbyTrackId);
+  const myUid = state.activeOnlineUid || (state.user ? state.user.uid : state.guestId);
+  const isHost = !state.lobbyHostUid || state.lobbyHostUid === myUid;
+  const effectiveName = getEffectiveDriverName();
+
+  if (state.lobbyMode === 'menu') {
+    return `
+      <div class="modal-backdrop">
+        <div class="modal-card online-hub-modal">
+          <div class="online-hub-head">
+            <div>
+              <h3>🌐 السباق العالمي ورومات الأصدقاء</h3>
+              <div class="online-hub-sub">تنافس عالمياً بأسلوب PUBG أو أنشئ غرفة خاصة بكود 4 أرقام وشاركها عبر واتساب</div>
+            </div>
+            <button id="btn-lobby-cancel" class="btn btn-ghost btn-sm">إغلاق ✕</button>
+          </div>
+
+          <div class="online-driver-bar">
+            <div class="online-driver-field">
+              <label for="input-driver-nickname">👤 اسم السائق في السباق</label>
+              <input
+                id="input-driver-nickname"
+                class="online-text-input"
+                type="text"
+                maxlength="32"
+                value="${escapeHtml(effectiveName)}"
+                placeholder="اكتب اسمك في السباق..."
+              />
+            </div>
+            <div class="online-driver-meta">
+              <span class="online-car-chip">
+                🚘 <strong>${activeChassis.brand} · ${activeChassis.nameAr}</strong>
+                <span class="ltr" style="color:${getTierColor(activeStats.tier)}">${activeStats.tier}${activeStats.pi}</span>
+              </span>
+              ${
+                state.user
+                  ? `<span class="online-auth-chip ok">✅ حساب Google متصل (حفظ سحابي)</span>`
+                  : `<button id="btn-online-google-signin" class="online-auth-chip guest" title="اختياري لحفظ المكافآت سحابياً">⚡ دخول فوري كضيف · ربط Google؟</button>`
+              }
+            </div>
+          </div>
+
+          <div class="online-cards-grid">
+            <div class="online-mode-card pubg">
+              <div class="online-mode-badge">🔥 أسلوب PUBG · 8 متسابقين</div>
+              <h4>سباق عالمي سريع (${selectedTrackDef.nameAr})</h4>
+              <p>بحث ذكي لمدة 8 ثوانٍ عن لاعبين حقيقيين من فئة سيارتك (<strong class="ltr">${activeStats.tier} ${activeStats.pi}</strong>) مع إكمال المقاعد الشاغرة تلقائياً بـ AI متكافئ.</p>
+              <button id="btn-online-pubg" class="btn btn-primary" style="width:100%;">🌐 ابحث عن سباق عالمي الآن</button>
+            </div>
+
+            <div class="online-mode-card private">
+              <div class="online-mode-badge gold">🔑 كود 4 أرقام + رابط واتساب</div>
+              <h4>إنشاء روم خاص مع الأصدقاء</h4>
+              <p>أنشئ غرفة خاصة وتحكّم في اختيار الخريطة وإضافة سيارات AI، ثم أرسل الكود أو رابط الدخول الفوري لأصدقائك.</p>
+              <button id="btn-online-create-room" class="btn btn-online" style="width:100%;">✨ إنشاء روم خاص جديد</button>
+            </div>
+          </div>
+
+          <div class="online-join-box">
+            <div class="online-join-info">
+              <strong>📲 لديك كود روم من صديق؟</strong>
+              <span>أدخل الكود المكون من 4 أرقام للانضمام فوراً بدون انتظار</span>
+            </div>
+            <div class="online-join-controls">
+              <input
+                id="input-join-room-code"
+                class="room-code-input ltr"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="4"
+                value="${escapeHtml(state.lobbyJoinCodeDraft)}"
+                placeholder="0000"
+              />
+              <button id="btn-online-join-room" class="btn btn-primary">🚀 دخول الروم</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (state.lobbyMode === 'private_room') {
+    const codeDisplay = state.lobbyRoomCode ? state.lobbyRoomCode.split('').join(' ') : '• • • •';
+    const totalCars = state.lobbyPlayers.length + state.lobbyAiFill;
+    const waHref = state.lobbyRoomCode ? buildWhatsAppInviteHref(state.lobbyRoomCode) : '#';
+
+    return `
+      <div class="modal-backdrop">
+        <div class="modal-card online-hub-modal">
+          <div class="online-hub-head">
+            <div>
+              <h3>🔑 غرفة سباق الأصدقاء الخاصة</h3>
+              <div class="online-hub-sub">الحلبة المختارة: <strong>${roomTrackDef.nameAr}</strong> (<span class="ltr">${roomTrackDef.lengthLabel}</span>)</div>
+            </div>
+            <button id="btn-lobby-back" class="btn btn-ghost btn-sm">← رجوع</button>
+          </div>
+
+          <div class="room-code-banner">
+            <div class="room-code-left">
+              <span class="room-code-lbl">كود الغرفة (شاركه مع أصدقائك)</span>
+              <div class="room-code-digits ltr" id="room-code-display">${codeDisplay}</div>
+            </div>
+            <div class="room-share-actions">
+              <button id="btn-copy-room-link" class="btn btn-ghost btn-sm" ${!state.lobbyRoomCode ? 'disabled' : ''}>📋 نسخ الرابط والكود</button>
+              <a
+                id="btn-whatsapp-room-link"
+                class="btn btn-whatsapp btn-sm"
+                href="${waHref}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >💬 دعوة عبر واتساب</a>
+            </div>
+          </div>
+
+          <div class="room-host-settings">
+            <div class="room-setting-block">
+              <span class="room-setting-title">🗺️ اختيار حلبة السباق ${isHost ? '(مؤسس الغرفة)' : '(يحددها المؤسس)'}</span>
+              <div class="room-track-pills">
+                ${TRACKS.map(
+                  (t) => `
+                  <button
+                    class="room-track-pill ${state.lobbyTrackId === t.id ? 'active' : ''}"
+                    data-room-track="${t.id}"
+                    ${!isHost ? 'disabled' : ''}
+                  >${t.nameAr}</button>
+                `
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="room-setting-block">
+              <span class="room-setting-title">🤖 نظام المقاعد الشاغرة</span>
+              <div class="seg-group" style="width:100%;">
+                <button
+                  class="seg-btn ${state.lobbyAiFillEnabled ? 'active' : ''}"
+                  style="flex:1;"
+                  data-room-aifill="on"
+                  ${!isHost ? 'disabled' : ''}
+                >إكمال بـ AI (8 سيارات)</button>
+                <button
+                  class="seg-btn ${!state.lobbyAiFillEnabled ? 'active' : ''}"
+                  style="flex:1;"
+                  data-room-aifill="off"
+                  ${!isHost ? 'disabled' : ''}
+                >أصدقاء فقط (بدون AI)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="online-roster-list">
+            ${state.lobbyPlayers
+              .map((p) => {
+                const pCh = p.chassis ? getChassisDef(p.chassis) : null;
+                const meCls = p.uid === myUid ? 'me' : '';
+                return `
+                  <div class="table-row ${meCls}">
+                    <span>${p.isHost ? '👑' : '👤'} <strong>${escapeHtml(p.displayName)}</strong> ${
+                      pCh ? `<small style="color:var(--text-dim);">· ${pCh.brand} ${pCh.nameAr}</small>` : ''
+                    }</span>
+                    <span class="ltr" style="color:${getTierColor(p.tier as CarBuild['tier'])}">${p.tier}${p.pi}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+            ${
+              state.lobbyAiFill > 0
+                ? `
+              <div class="table-row">
+                <span>🤖 متسابقو AI متوازنون لتكملة الشبكة</span>
+                <span class="ltr">× ${state.lobbyAiFill}</span>
+              </div>
+            `
+                : ''
+            }
+          </div>
+
+          <div style="display:flex; gap:8px; align-items:center;">
+            ${
+              isHost
+                ? `<button id="btn-lobby-go" class="btn btn-primary" style="flex:1.4;">🏁 ابدأ السباق الآن (${totalCars} سيارات)</button>`
+                : `<div class="room-waiting-host" style="flex:1.4;">⏳ بانتظار مؤسس الغرفة لبدء السباق...</div>`
+            }
+            <button id="btn-lobby-cancel" class="btn btn-ghost" style="flex:0.8;">خروج</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="modal-backdrop">
+      <div class="modal-card online-hub-modal">
+        <div class="online-hub-head">
+          <h3>🌐 البحث العالمي السريع (<span class="ltr" style="color:${getTierColor(state.lobbyTier as CarBuild['tier'])}">${state.lobbyTier} ${state.lobbyAvgPi}</span>)</h3>
+          <button id="btn-lobby-back" class="btn btn-ghost btn-sm">← رجوع</button>
+        </div>
+        <div style="font-size:12px; color:var(--text-dim);">نجمع اللاعبين المتصلين على حلبة <strong>${roomTrackDef.nameAr}</strong> بتصنيف متقارب (±110 PI)، وتُستكمل المقاعد المتبقية تلقائياً بـ AI متكافئ.</div>
+        <div style="font-size:11px; color:#fde68a; background:rgba(232,198,134,0.12); border:1px solid rgba(232,198,134,0.35); padding:6px 10px; border-radius:9px;">
+          ⚖️ قواعد تنافسية موحّدة: نمط الاستجابة <strong>SPORT</strong> ومساعدات الثبات القياسية (ABS / TCS / ESC) مفعّلة لجميع المتسابقين لضمان العدالة.
+        </div>
+        <div class="online-roster-list">
+          ${state.lobbyPlayers
+            .map((p) => {
+              const pCh = p.chassis ? getChassisDef(p.chassis) : null;
+              return `
+                <div class="table-row ${p.uid === myUid ? 'me' : ''}">
+                  <span>👤 <strong>${escapeHtml(p.displayName)}</strong> ${
+                    pCh ? `<small style="color:var(--text-dim);">· ${pCh.brand} ${pCh.nameAr}</small>` : ''
+                  }</span>
+                  <span class="ltr" style="color:${getTierColor(p.tier as CarBuild['tier'])}">${p.tier}${p.pi}</span>
+                </div>
+              `;
+            })
+            .join('')}
+          <div class="table-row">
+            <span>🤖 متسابقو AI متوازنون</span>
+            <span class="ltr">× ${state.lobbyAiFill}</span>
+          </div>
+        </div>
+        <div style="text-align:center; font-family:'Chakra Petch',sans-serif; font-size:28px; color:var(--accent-gold);">
+          الانطلاق خلال ${state.lobbyCountdownS}s
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-lobby-go" class="btn btn-primary" style="flex:1;">انطلق الآن</button>
+          <button id="btn-lobby-cancel" class="btn btn-ghost" style="flex:1;">إلغاء</button>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function bindQualityButtons(): void {
@@ -2145,7 +2581,49 @@ function bindHubEvents(): void {
   });
   document.getElementById('btn-play-ai')?.addEventListener('click', startQuickAIRace);
   document.getElementById('btn-play-freeroam')?.addEventListener('click', startFreeRoamDrive);
-  document.getElementById('btn-play-online')?.addEventListener('click', () => void startOnlineMatchmaking());
+  document.getElementById('btn-play-online')?.addEventListener('click', openOnlineHubModal);
+
+  const nickInput = document.getElementById('input-driver-nickname') as HTMLInputElement | null;
+  nickInput?.addEventListener('input', () => {
+    saveDriverNickname(nickInput.value);
+  });
+
+  const joinCodeInput = document.getElementById('input-join-room-code') as HTMLInputElement | null;
+  joinCodeInput?.addEventListener('input', () => {
+    const digits = joinCodeInput.value.replace(/\D+/g, '').slice(0, 4);
+    joinCodeInput.value = digits;
+    state.lobbyJoinCodeDraft = digits;
+  });
+  joinCodeInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void joinPrivateFriendRoom(joinCodeInput.value);
+    }
+  });
+
+  document.getElementById('btn-online-google-signin')?.addEventListener('click', () => void handleSignIn());
+  document.getElementById('btn-online-pubg')?.addEventListener('click', () => void startOnlinePubgQueue());
+  document.getElementById('btn-online-create-room')?.addEventListener('click', () => void startCreatePrivateRoom());
+  document.getElementById('btn-online-join-room')?.addEventListener('click', () => {
+    const raw = (document.getElementById('input-join-room-code') as HTMLInputElement | null)?.value;
+    void joinPrivateFriendRoom(raw);
+  });
+  document.getElementById('btn-copy-room-link')?.addEventListener('click', () => void copyRoomInviteToClipboard());
+  document.getElementById('btn-lobby-back')?.addEventListener('click', backToOnlineHubMenu);
+
+  document.querySelectorAll<HTMLElement>('[data-room-track]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const nextTrack = el.dataset.roomTrack as TrackId;
+      updatePrivateRoomOptions({ trackId: nextTrack });
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-room-aifill]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const enableAi = el.dataset.roomAifill === 'on';
+      updatePrivateRoomOptions({ aiFillEnabled: enableAi });
+    });
+  });
 
   document.querySelectorAll<HTMLElement>('[data-feel-profile]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -2499,3 +2977,24 @@ function bindHubEvents(): void {
 }
 
 renderUI();
+
+// Auto-join friend room if opened via ?room=XXXX WhatsApp / share link
+(function checkUrlRoomInviteOnBoot(): void {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const inviteCode = (params.get('room') || '').replace(/\D+/g, '').slice(0, 4);
+    if (inviteCode.length === 4) {
+      params.delete('room');
+      const qs = params.toString();
+      const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+      state.lobbyJoinCodeDraft = inviteCode;
+      window.setTimeout(() => {
+        void joinPrivateFriendRoom(inviteCode);
+      }, 220);
+    }
+  } catch {
+    // ignore URL parse errors
+  }
+})();
+

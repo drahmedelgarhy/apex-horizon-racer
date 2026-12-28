@@ -29,7 +29,17 @@ const CHASSIS_MAP = {
   valkyrie: { price: 0, basePi: 640 },
   gt_apex: { price: 18000, basePi: 580 },
   spyder_rs: { price: 36000, basePi: 715 },
-  track_proto: { price: 68000, basePi: 810 }
+  track_proto: { price: 68000, basePi: 810 },
+  solaris_v12: { price: 0, basePi: 785 },
+  aether_gt: { price: 0, basePi: 825 },
+  kuro_drift: { price: 0, basePi: 620 },
+  titan_e_suv: { price: 0, basePi: 670 },
+  monarch_lux: { price: 0, basePi: 610 },
+  nordic_jesko: { price: 0, basePi: 845 },
+  stuttgart_99x: { price: 0, basePi: 765 },
+  maranello_sf: { price: 0, basePi: 790 },
+  cyber_phantom: { price: 0, basePi: 835 },
+  detroit_viper: { price: 0, basePi: 645 }
 };
 const TIRE_MAP = {
   street_eco: { price: 0, piBonus: 0 },
@@ -170,6 +180,51 @@ function sanitizeInt(raw, min, max, fallback) {
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function sanitizeClientCarBuild(raw, ownerId) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const bc = src.bodyConfig && typeof src.bodyConfig === 'object' ? src.bodyConfig : {};
+  const up = src.upgrades && typeof src.upgrades === 'object' ? src.upgrades : {};
+  const chassis = typeof src.chassis === 'string' && src.chassis in CHASSIS_MAP ? src.chassis : 'valkyrie';
+  const tireId = typeof src.tireId === 'string' && src.tireId in TIRE_MAP ? src.tireId : 'street_eco';
+  const base = {
+    id: String(src.id || `car-${ownerId}`).slice(0, 64),
+    ownerId,
+    name: sanitizeDisplayName(src.name || 'Apex Supercar'),
+    chassis,
+    tireId,
+    bodyConfig: {
+      paintColor: sanitizeColor(bc.paintColor, '#1f2329'),
+      accentColor: sanitizeColor(bc.accentColor, '#f97316'),
+      finish: typeof bc.finish === 'string' && bc.finish in FINISH_MAP ? bc.finish : 'metallic',
+      livery: LIVERY_SET.has(bc.livery) ? bc.livery : 'none',
+      spoiler: typeof bc.spoiler === 'string' && bc.spoiler in SPOILER_MAP ? bc.spoiler : 'none',
+      frontSplitter: typeof bc.frontSplitter === 'string' && bc.frontSplitter in SPLITTER_MAP ? bc.frontSplitter : 'stock',
+      diffuser: typeof bc.diffuser === 'string' && bc.diffuser in DIFFUSER_MAP ? bc.diffuser : 'stock',
+      rimStyle: typeof bc.rimStyle === 'string' && bc.rimStyle in RIM_MAP ? bc.rimStyle : 'five_spoke',
+      rimColor: sanitizeColor(bc.rimColor, '#d4d4d8'),
+      rideHeight: sanitizeInt(bc.rideHeight, 0, 2, 1),
+      bodyWidth: sanitizeInt(bc.bodyWidth, 0, 2, 1),
+      wheelbase: sanitizeInt(bc.wheelbase, 0, 2, 1),
+      bumperStyle: BUMPER_SET.has(bc.bumperStyle) ? bc.bumperStyle : 'sport',
+      exhaustStyle: EXHAUST_SET.has(bc.exhaustStyle) ? bc.exhaustStyle : 'dual',
+      windowTint: TINT_SET.has(bc.windowTint) ? bc.windowTint : 'smoked',
+      headlightTint: HEADLIGHT_SET.has(bc.headlightTint) ? bc.headlightTint : 'xenon',
+      caliperColor: sanitizeColor(bc.caliperColor, '#ef4444')
+    },
+    upgrades: {
+      engine: sanitizeInt(up.engine, 0, 5, 0),
+      turbo: sanitizeInt(up.turbo, 0, 5, 0),
+      transmission: sanitizeInt(up.transmission, 0, 5, 0),
+      suspension: sanitizeInt(up.suspension, 0, 5, 0),
+      brakes: sanitizeInt(up.brakes, 0, 5, 0),
+      nitro: sanitizeInt(up.nitro, 0, 5, 0),
+      weight: sanitizeInt(up.weight, 0, 5, 0)
+    }
+  };
+  const { pi, tier } = computeServerPI(base);
+  return { ...base, pi, tier };
 }
 
 function getPartPrice(partKey) {
@@ -385,7 +440,11 @@ app.put('/api/cars/:carId', requireAuth, async (req, res) => {
       const ownedParts = new Set(Array.isArray(profile.ownedParts) ? profile.ownedParts : STARTER_PARTS);
       const ownedTires = new Set(Array.isArray(profile.ownedTires) ? profile.ownedTires : ['street_eco']);
 
-      const chassis = body.chassis in CHASSIS_MAP && ownedParts.has(`chassis:${body.chassis}`) ? body.chassis : car.chassis;
+      const chassis =
+        body.chassis in CHASSIS_MAP &&
+        (CHASSIS_MAP[body.chassis].price === 0 || ownedParts.has(`chassis:${body.chassis}`))
+          ? body.chassis
+          : car.chassis;
       const tireId = body.tireId in TIRE_MAP && ownedTires.has(body.tireId) ? body.tireId : car.tireId;
 
       const bc = body.bodyConfig || {};
@@ -766,10 +825,12 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws/race' });
 
 const MAX_RACERS = 8;
-const MATCH_PI_WINDOW = 95;
-const COUNTDOWN_MS = 6000;
+const MATCH_PI_WINDOW = 110;
+const COUNTDOWN_MS = 8000;
+const PRIVATE_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 
 const rooms = new Map();
+const privateRoomsByCode = new Map();
 let roomSeq = 1;
 
 const AI_NAMES = [
@@ -806,6 +867,41 @@ function broadcastRoom(room, payload, excludeUid = null) {
   }
 }
 
+function allocateRoomCode() {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const code = String(1000 + Math.floor(Math.random() * 9000));
+    if (!privateRoomsByCode.has(code)) return code;
+  }
+  return String(1000 + (roomSeq % 8999));
+}
+
+function destroyRoom(room) {
+  if (!room) return;
+  if (room.timer) {
+    clearTimeout(room.timer);
+    room.timer = null;
+  }
+  if (room.idleTimer) {
+    clearTimeout(room.idleTimer);
+    room.idleTimer = null;
+  }
+  if (room.cleanupTimer) {
+    clearTimeout(room.cleanupTimer);
+    room.cleanupTimer = null;
+  }
+  if (room.roomCode) {
+    privateRoomsByCode.delete(room.roomCode);
+  }
+  rooms.delete(room.id);
+}
+
+function computeAiFillCount(room, humanCount) {
+  if (room.isPrivate && room.aiFillEnabled === false) {
+    return humanCount < 2 ? 1 : 0;
+  }
+  return Math.max(0, MAX_RACERS - humanCount);
+}
+
 function buildLobbySnapshot(room) {
   const avgPi = Math.round(avgRoomPI(room));
   const humanPlayers = [...room.players.values()].map((p) => ({
@@ -813,23 +909,30 @@ function buildLobbySnapshot(room) {
     displayName: p.displayName,
     pi: p.pi,
     tier: p.tier,
-    slot: p.slot
+    slot: p.slot,
+    chassis: p.carSnapshot?.chassis || 'valkyrie',
+    isGuest: Boolean(p.isGuest),
+    isHost: room.hostUid === p.uid
   }));
   return {
     type: 'LOBBY_UPDATE',
     roomId: room.id,
+    isPrivate: Boolean(room.isPrivate),
+    roomCode: room.roomCode || null,
+    hostUid: room.hostUid || null,
+    aiFillEnabled: room.aiFillEnabled !== false,
     trackId: room.trackId,
     avgPi,
     tier: getTierFromPI(avgPi),
-    countdownMs: Math.max(0, room.startDeadline - Date.now()),
+    countdownMs: room.isPrivate ? 0 : Math.max(0, room.startDeadline - Date.now()),
     players: humanPlayers,
-    aiFillCount: Math.max(0, MAX_RACERS - humanPlayers.length)
+    aiFillCount: computeAiFillCount(room, humanPlayers.length)
   };
 }
 
 function buildAiRacers(room, startSlotOffset) {
   const avgPi = Math.round(avgRoomPI(room));
-  const count = Math.max(0, MAX_RACERS - room.players.size);
+  const count = computeAiFillCount(room, room.players.size);
   const racers = [];
   for (let i = 0; i < count; i++) {
     const jitter = Math.round((Math.random() * 2 - 1) * 42);
@@ -853,8 +956,15 @@ function startRoomRace(room) {
     clearTimeout(room.timer);
     room.timer = null;
   }
+  if (room.idleTimer) {
+    clearTimeout(room.idleTimer);
+    room.idleTimer = null;
+  }
+  if (room.roomCode) {
+    privateRoomsByCode.delete(room.roomCode);
+  }
   if (room.players.size === 0) {
-    rooms.delete(room.id);
+    destroyRoom(room);
     return;
   }
   room.state = 'racing';
@@ -868,25 +978,31 @@ function startRoomRace(room) {
       pi: p.pi,
       tier: p.tier,
       slot: p.slot,
+      isGuest: Boolean(p.isGuest),
       carSnapshot: p.carSnapshot
     });
   }
   room.aiRacers = buildAiRacers(room, slot);
   room.startAt = Date.now() + 2600;
+  const totalRacers = players.length + room.aiRacers.length;
 
   for (const p of room.players.values()) {
-    const session = createRaceSession({
-      uid: p.uid,
-      trackId: room.trackId,
-      carId: p.carId,
-      pi: p.pi,
-      tier: p.tier,
-      isOnline: true,
-      opponentsCount: MAX_RACERS - 1
-    });
+    const session = p.isGuest
+      ? { sessionId: '' }
+      : createRaceSession({
+          uid: p.uid,
+          trackId: room.trackId,
+          carId: p.carId,
+          pi: p.pi,
+          tier: p.tier,
+          isOnline: true,
+          opponentsCount: Math.max(1, totalRacers - 1)
+        });
     safeSend(p.ws, {
       type: 'RACE_START',
       roomId: room.id,
+      isPrivate: Boolean(room.isPrivate),
+      roomCode: room.roomCode || null,
       sessionId: session.sessionId,
       trackId: room.trackId,
       startAt: room.startAt,
@@ -897,24 +1013,107 @@ function startRoomRace(room) {
   }
 
   room.cleanupTimer = setTimeout(() => {
-    rooms.delete(room.id);
-  }, 6 * 60 * 1000);
+    destroyRoom(room);
+  }, 10 * 60 * 1000);
 }
 
 function removePlayerFromRoom(room, uid) {
   if (!room) return;
   room.players.delete(uid);
   if (room.players.size === 0) {
-    if (room.timer) clearTimeout(room.timer);
-    if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
-    rooms.delete(room.id);
+    destroyRoom(room);
     return;
   }
   if (room.state === 'waiting') {
+    if (room.isPrivate && room.hostUid === uid) {
+      const nextHost = room.players.values().next().value;
+      if (nextHost) room.hostUid = nextHost.uid;
+    }
     broadcastRoom(room, buildLobbySnapshot(room));
   } else {
     broadcastRoom(room, { type: 'PLAYER_LEFT', uid });
   }
+}
+
+/**
+ * Resolves either an authenticated Firebase Google driver OR an instant Guest driver
+ * with server-authoritative car sanitization & PI computation (never trusting client PI).
+ */
+async function resolveRacerParticipant(msg) {
+  if (msg.idToken && typeof msg.idToken === 'string' && msg.idToken.trim().length > 0) {
+    const decoded = await getAuth(adminApp).verifyIdToken(msg.idToken);
+    const uid = decoded.uid;
+    const requestedCarId = String(msg.carId || '').trim();
+    const [pSnap, cSnap] = await Promise.all([
+      adminDb.collection('profiles').doc(uid).get(),
+      requestedCarId ? adminDb.collection('cars').doc(requestedCarId).get() : Promise.resolve(null)
+    ]);
+
+    const displayName = sanitizeDisplayName(
+      msg.driverName || (pSnap && pSnap.exists ? pSnap.data().displayName : decoded.name)
+    );
+
+    if (cSnap && cSnap.exists && cSnap.data().ownerId === uid) {
+      const carData = cSnap.data();
+      const { pi, tier } = computeServerPI(carData);
+      return {
+        uid,
+        isGuest: false,
+        carId: cSnap.id,
+        displayName,
+        pi,
+        tier,
+        carSnapshot: serializeCarDoc(cSnap.id, { ...carData, pi, tier })
+      };
+    }
+
+    // Signed-in user driving one of the 14 showroom/local presets not yet saved as a separate doc
+    const sanitized = sanitizeClientCarBuild(msg.carBuild, uid);
+    return {
+      uid,
+      isGuest: false,
+      carId: sanitized.id,
+      displayName,
+      pi: sanitized.pi,
+      tier: sanitized.tier,
+      carSnapshot: sanitized
+    };
+  }
+
+  // Instant Guest Mode (1-tap friend room link or instant PUBG queue without Google sign-in wall)
+  const rawGuestId = String(msg.guestId || '').trim();
+  const uid = /^guest-[a-zA-Z0-9_-]{6,36}$/.test(rawGuestId)
+    ? rawGuestId
+    : `guest-${crypto.randomBytes(6).toString('hex')}`;
+  const displayName = sanitizeDisplayName(msg.guestName || msg.driverName || 'سائق أبيكس');
+  const sanitized = sanitizeClientCarBuild(msg.carBuild, uid);
+  return {
+    uid,
+    isGuest: true,
+    carId: sanitized.id,
+    displayName,
+    pi: sanitized.pi,
+    tier: sanitized.tier,
+    carSnapshot: sanitized
+  };
+}
+
+function attachPlayerToRoom(room, participant, ws) {
+  room.players.set(participant.uid, {
+    id: participant.uid,
+    uid: participant.uid,
+    isGuest: participant.isGuest,
+    carId: participant.carId,
+    displayName: participant.displayName,
+    pi: participant.pi,
+    tier: participant.tier,
+    carSnapshot: participant.carSnapshot,
+    ws,
+    slot: room.players.size,
+    finished: false,
+    finishTimeMs: 0,
+    lastSeen: Date.now()
+  });
 }
 
 wss.on('connection', (ws) => {
@@ -931,43 +1130,23 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'JOIN_QUEUE') {
       try {
-        if (!msg.idToken || typeof msg.idToken !== 'string') {
-          safeSend(ws, { type: 'ERROR', message: 'Authentication required for online races.' });
-          return;
-        }
-        const decoded = await getAuth(adminApp).verifyIdToken(msg.idToken);
-        const uid = decoded.uid;
-        currentUid = uid;
-
+        const participant = await resolveRacerParticipant(msg);
+        currentUid = participant.uid;
         const trackId = TRACK_SET.has(msg.trackId) ? msg.trackId : 'sierra_canyon';
 
-        // Read authoritative car & profile from Firestore instead of trusting client PI!
-        const [pSnap, cSnap] = await Promise.all([
-          adminDb.collection('profiles').doc(uid).get(),
-          adminDb.collection('cars').doc(String(msg.carId || '')).get()
-        ]);
-        if (!cSnap.exists || cSnap.data().ownerId !== uid) {
-          safeSend(ws, { type: 'ERROR', message: 'Valid owned car required for online race.' });
-          return;
-        }
-        const carData = cSnap.data();
-        const pi = Number(carData.pi || 640);
-        const tier = getTierFromPI(pi);
-        const displayName = sanitizeDisplayName(pSnap.exists ? pSnap.data().displayName : decoded.name);
-        const carSnapshot = serializeCarDoc(cSnap.id, carData);
-
         if (currentRoom) {
-          removePlayerFromRoom(currentRoom, uid);
+          removePlayerFromRoom(currentRoom, participant.uid);
           currentRoom = null;
         }
 
         let targetRoom = null;
         let bestDiff = Infinity;
         for (const room of rooms.values()) {
+          if (room.isPrivate) continue;
           if (room.state !== 'waiting') continue;
           if (room.trackId !== trackId) continue;
           if (room.players.size >= MAX_RACERS) continue;
-          const diff = Math.abs(avgRoomPI(room) - pi);
+          const diff = Math.abs(avgRoomPI(room) - participant.pi);
           if (diff <= MATCH_PI_WINDOW && diff < bestDiff) {
             bestDiff = diff;
             targetRoom = room;
@@ -978,6 +1157,10 @@ wss.on('connection', (ws) => {
           const roomId = `room-${roomSeq++}-${Date.now().toString(36)}`;
           targetRoom = {
             id: roomId,
+            isPrivate: false,
+            roomCode: null,
+            hostUid: participant.uid,
+            aiFillEnabled: true,
             trackId,
             state: 'waiting',
             createdAt: Date.now(),
@@ -985,6 +1168,7 @@ wss.on('connection', (ws) => {
             startAt: 0,
             players: new Map(),
             timer: null,
+            idleTimer: null,
             cleanupTimer: null,
             aiRacers: []
           };
@@ -993,34 +1177,118 @@ wss.on('connection', (ws) => {
         }
 
         currentRoom = targetRoom;
-        targetRoom.players.set(uid, {
-          id: uid,
-          uid,
-          carId: cSnap.id,
-          displayName,
-          pi,
-          tier,
-          carSnapshot,
-          ws,
-          slot: targetRoom.players.size,
-          finished: false,
-          finishTimeMs: 0,
-          lastSeen: Date.now()
-        });
-
+        attachPlayerToRoom(targetRoom, participant, ws);
         broadcastRoom(targetRoom, buildLobbySnapshot(targetRoom));
 
         if (targetRoom.players.size >= MAX_RACERS) {
           startRoomRace(targetRoom);
         }
       } catch (err) {
-        console.error('Online matchmaking auth error:', err?.message || err);
-        safeSend(ws, { type: 'ERROR', message: 'Invalid session token. Please sign in again.' });
+        console.error('Online matchmaking error:', err?.message || err);
+        safeSend(ws, { type: 'ERROR', message: 'تعذر الدخول للبحث العالمي، حاول مرة أخرى.' });
       }
       return;
     }
 
+    if (msg.type === 'CREATE_PRIVATE_ROOM') {
+      try {
+        const participant = await resolveRacerParticipant(msg);
+        currentUid = participant.uid;
+        const trackId = TRACK_SET.has(msg.trackId) ? msg.trackId : 'sierra_canyon';
+
+        if (currentRoom) {
+          removePlayerFromRoom(currentRoom, participant.uid);
+          currentRoom = null;
+        }
+
+        const roomId = `priv-${roomSeq++}-${Date.now().toString(36)}`;
+        const roomCode = allocateRoomCode();
+        const privRoom = {
+          id: roomId,
+          isPrivate: true,
+          roomCode,
+          hostUid: participant.uid,
+          aiFillEnabled: msg.aiFillEnabled !== false,
+          trackId,
+          state: 'waiting',
+          createdAt: Date.now(),
+          startDeadline: 0,
+          startAt: 0,
+          players: new Map(),
+          timer: null,
+          idleTimer: null,
+          cleanupTimer: null,
+          aiRacers: []
+        };
+        privRoom.idleTimer = setTimeout(() => destroyRoom(privRoom), PRIVATE_IDLE_TIMEOUT_MS);
+        rooms.set(roomId, privRoom);
+        privateRoomsByCode.set(roomCode, privRoom);
+
+        currentRoom = privRoom;
+        attachPlayerToRoom(privRoom, participant, ws);
+        broadcastRoom(privRoom, buildLobbySnapshot(privRoom));
+      } catch (err) {
+        console.error('Create private room error:', err?.message || err);
+        safeSend(ws, { type: 'ERROR', message: 'تعذر إنشاء الروم الخاص، حاول مجدداً.' });
+      }
+      return;
+    }
+
+    if (msg.type === 'JOIN_PRIVATE_ROOM') {
+      try {
+        const code = String(msg.roomCode || '').trim();
+        if (!/^\d{4}$/.test(code)) {
+          safeSend(ws, { type: 'ERROR', message: 'أدخل كود غرفة صحيح مكون من 4 أرقام.' });
+          return;
+        }
+        const targetRoom = privateRoomsByCode.get(code);
+        if (!targetRoom || targetRoom.state !== 'waiting') {
+          safeSend(ws, { type: 'ERROR', message: 'كود الروم غير موجود أو أن السباق قد انطلق بالفعل.' });
+          return;
+        }
+        if (targetRoom.players.size >= MAX_RACERS) {
+          safeSend(ws, { type: 'ERROR', message: 'هذه الغرفة مكتملة العدد (8 سائقين).' });
+          return;
+        }
+
+        const participant = await resolveRacerParticipant(msg);
+        currentUid = participant.uid;
+
+        if (currentRoom && currentRoom.id !== targetRoom.id) {
+          removePlayerFromRoom(currentRoom, participant.uid);
+          currentRoom = null;
+        }
+
+        currentRoom = targetRoom;
+        attachPlayerToRoom(targetRoom, participant, ws);
+        broadcastRoom(targetRoom, buildLobbySnapshot(targetRoom));
+      } catch (err) {
+        console.error('Join private room error:', err?.message || err);
+        safeSend(ws, { type: 'ERROR', message: 'تعذر الانضمام إلى غرفة الصديق.' });
+      }
+      return;
+    }
+
+    if (msg.type === 'SET_ROOM_OPTIONS' && currentRoom && currentRoom.isPrivate && currentRoom.state === 'waiting') {
+      if (currentRoom.hostUid !== currentUid) {
+        safeSend(ws, { type: 'ERROR', message: 'مؤسس الغرفة فقط يمكنه تعديل الخريطة وإعدادات الغرفة.' });
+        return;
+      }
+      if (typeof msg.trackId === 'string' && TRACK_SET.has(msg.trackId)) {
+        currentRoom.trackId = msg.trackId;
+      }
+      if (typeof msg.aiFillEnabled === 'boolean') {
+        currentRoom.aiFillEnabled = msg.aiFillEnabled;
+      }
+      broadcastRoom(currentRoom, buildLobbySnapshot(currentRoom));
+      return;
+    }
+
     if (msg.type === 'START_NOW' && currentRoom && currentRoom.state === 'waiting') {
+      if (currentRoom.isPrivate && currentRoom.hostUid !== currentUid) {
+        safeSend(ws, { type: 'ERROR', message: 'انتظر مؤسس الغرفة لبدء السباق.' });
+        return;
+      }
       startRoomRace(currentRoom);
       return;
     }
@@ -1045,6 +1313,7 @@ wss.on('connection', (ws) => {
           type: 'PEER_STATE',
           uid: currentUid,
           s: Number(msg.s || 0),
+          progressS: Number(msg.progressS ?? msg.s ?? 0),
           d: Number(msg.d || 0),
           h: Number(msg.h || 0),
           speed: Number(msg.speed || 0),

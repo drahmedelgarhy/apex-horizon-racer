@@ -101,6 +101,7 @@ export interface AISpec {
 export interface PeerTelemetry {
   uid: string;
   s: number;
+  progressS?: number;
   d: number;
   h: number;
   speed: number;
@@ -138,6 +139,8 @@ export interface RaceHUDState {
   inTunnel: boolean;
   position: number;
   totalRacers: number;
+  currentLap: number;
+  totalLaps: number;
   distanceLeftM: number;
   progressPct: number;
   elapsedMs: number;
@@ -212,9 +215,18 @@ interface RivalActor {
   carBuild: CarBuild;
   rig: BuiltCarRig;
   s: number;
+  progressS: number;
   d: number;
   h: number;
   speed: number;
+  latVel: number;
+  yawVel: number;
+  psi: number;
+  massKg: number;
+  yawInertia: number;
+  halfL: number;
+  halfW: number;
+  hitRecoveryTimer: number;
   targetSpeed: number;
   laneTarget: number;
   laneTimer: number;
@@ -233,6 +245,7 @@ export interface RaceStartConfig {
   timeOfDay?: TimeOfDay;
   driverSettings?: DriverSettings;
   trackId: TrackId;
+  laps?: number;
   playerCar: CarBuild;
   playerName: string;
   isOnline: boolean;
@@ -306,8 +319,11 @@ export class RaceEngine {
   private cameraMode: CameraMode = 'chase';
   private camBlendTimer = 0;
   private time = 0;
-  private finishS = 3600;
-  private raceProgressS = 28;
+  private finishS = 9600;
+  private totalLaps = 1;
+  private currentLap = 1;
+  private raceProgressS = 38;
+  private carCollisionAudioCooldown = 0;
 
   // Race, Launch Control, World Events & Finish Slow-Mo state
   private phase: 'countdown' | 'racing' | 'finished' = 'countdown';
@@ -349,8 +365,8 @@ export class RaceEngine {
   private inTunnel = false;
 
   // Interpolation states (prev -> curr) for silky 60/120Hz motion
-  private prevPose = { s: 28, d: 0, h: 0, yaw: 0 };
-  private currPose = { s: 28, d: 0, h: 0, yaw: 0 };
+  private prevPose = { s: 38, d: 0, h: 0, yaw: 0 };
+  private currPose = { s: 38, d: 0, h: 0, yaw: 0 };
 
   // Inputs
   private keys = new Set<string>();
@@ -465,9 +481,17 @@ export class RaceEngine {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
-    // Build continuous realistic highway track, eroded mountains, wave ocean & world event gates
+    // Build continuous realistic 4-lane highway track, eroded mountains/skyscrapers, wave ocean & world event gates
     this.track = buildTrack(config.trackId, this.quality);
-    this.finishS = this.track.finishS;
+    this.totalLaps =
+      this.mode === 'freeroam'
+        ? 1
+        : Math.max(1, config.laps ?? (this.track.isClosedLoop ? (trackDef.defaultLaps ?? 2) : 1));
+    this.currentLap = 1;
+    this.finishS =
+      this.track.isClosedLoop && this.mode === 'race'
+        ? Math.round(this.track.totalLength * this.totalLaps - 38)
+        : this.track.finishS;
     this.track.setTimeOfDay?.(
       this.lighting.sunDir,
       this.lighting.sunColor,
@@ -481,10 +505,10 @@ export class RaceEngine {
     this.vfx = new DrivingVFX(this.scene, this.quality.maxParticles);
     this.drivingLineMesh = new DynamicDrivingLine(this.scene);
 
-    // Grid slot & physics initialization (Free Roam starts clean on open road without countdown)
-    const laneOffsets = [-4.2, 0, 4.2, -4.2, 0, 4.2];
-    const slot = config.playerSlot % 6;
-    const startS = this.mode === 'freeroam' ? 40 : 28 - Math.floor(slot / 3) * 11;
+    // 4-Lane Staggered Starting Grid (Free Roam starts clean on open road without countdown)
+    const laneOffsets = [-7.8, -2.6, 2.6, 7.8, -7.8, -2.6, 2.6, 7.8, -7.8, -2.6, 2.6, 7.8];
+    const slot = config.playerSlot % laneOffsets.length;
+    const startS = this.mode === 'freeroam' ? 40 : 40 - Math.floor(slot / 4) * 11 - (slot % 2) * 2.4;
     const startD = this.mode === 'freeroam' ? 0 : laneOffsets[slot];
 
     this.prevPose = { s: startS, d: startD, h: 0, yaw: 0 };
@@ -872,6 +896,9 @@ export class RaceEngine {
             this.time,
             out.isReversing
           );
+          for (const r of this.rivals) {
+            this.positionCarOnTrack(r.rig.root, r.s, r.d, r.h, r.yaw, r.pitch, r.roll);
+          }
           const sunOffset = this.lighting.sunDir;
           this.sun.position.copy(this.playerRig.root.position).addScaledVector(sunOffset, 115);
           this.sun.target.position.copy(this.playerRig.root.position);
@@ -887,7 +914,7 @@ export class RaceEngine {
           let domSurf: SurfaceType = curFrame.surface;
           for (let wIdx = 0; wIdx < 4; wIdx++) {
             const w = out.wheels[wIdx];
-            peakSlip = Math.max(peakSlip, Math.abs(w.slipRatio), Math.abs(w.lateralSlip), w.markIntensity);
+            peakSlip = Math.max(peakSlip, w.markIntensity, w.isLocked || w.isSpinning ? 0.72 : 0);
             if (w.surface === 'dirt' || w.surface === 'gravel' || w.surface === 'sand') {
               onDirt = true;
               domSurf = w.surface;
@@ -929,6 +956,7 @@ export class RaceEngine {
           this.post.render();
           this.lastTs = performance.now();
           this.accumulator = 0;
+          const hudProgressS = this.mode === 'freeroam' ? out.s : Math.max(0, this.raceProgressS);
 
           this.config.onHUD({
             mode: this.mode,
@@ -955,8 +983,10 @@ export class RaceEngine {
             inTunnel: this.inTunnel,
             position: this.getCurrentPosition(),
             totalRacers: this.rivals.length + 1,
-            distanceLeftM: Math.max(0, Math.round(this.finishS - out.s)),
-            progressPct: Math.max(0, Math.min(100, (out.s / this.finishS) * 100)),
+            currentLap: this.currentLap,
+            totalLaps: this.totalLaps,
+            distanceLeftM: Math.max(0, Math.round(this.finishS - hudProgressS)),
+            progressPct: Math.max(0, Math.min(100, (hudProgressS / this.finishS) * 100)),
             elapsedMs: Math.round(this.time * 1000),
             skillScore: this.skillScore,
             skillMult: this.skillMult,
@@ -983,9 +1013,34 @@ export class RaceEngine {
             driftZoneScore: Math.round(this.driftZoneScore),
             lastSpeedTrapKmh: this.lastSpeedTrapKmh,
             perf: this.perfMon.getSnapshot(),
-            rivals: []
+            rivals: this.rivals.map((r) => ({
+              id: r.id,
+              name: r.name,
+              s: r.progressS,
+              isOnline: r.isOnline,
+              finished: r.finished,
+              finishTimeMs: r.finishTimeMs
+            }))
           });
         }
+      },
+      placeRival: (index: number, s: number, d: number, speedMs = 35, psi = 0) => {
+        const r = this.rivals[index];
+        if (!r) return false;
+        r.s = this.track.isClosedLoop
+          ? ((s % this.track.totalLength) + this.track.totalLength) % this.track.totalLength
+          : s;
+        r.progressS = s;
+        r.d = d;
+        r.speed = speedMs;
+        r.targetSpeed = speedMs;
+        r.laneTarget = d;
+        r.latVel = 0;
+        r.yawVel = 0;
+        r.psi = psi;
+        r.yaw = -psi;
+        this.positionCarOnTrack(r.rig.root, r.s, r.d, r.h, r.yaw, r.pitch, r.roll);
+        return true;
       },
       getState: () => ({
         mode: this.mode,
@@ -995,6 +1050,10 @@ export class RaceEngine {
         visualStage: this.visualStage,
         isClosedLoop: this.track.isClosedLoop,
         totalLength: Number(this.track.totalLength.toFixed(1)),
+        trackWidthM: Number((this.track.samples[0]?.width ?? 25).toFixed(2)),
+        currentLap: this.currentLap,
+        totalLaps: this.totalLaps,
+        collisionsCount: this.collisionsCount,
         raceProgressS: Number(this.raceProgressS.toFixed(2)),
         worldEvents: this.track.worldEvents,
         lastSpeedTrapKmh: this.lastSpeedTrapKmh,
@@ -1008,6 +1067,16 @@ export class RaceEngine {
         inTunnel: this.inTunnel,
         tireMarksCount: this.tireMarks.getActiveCount(),
         vfxParticlesCount: this.vfx.getActiveCount(),
+        rivals: this.rivals.map((r) => ({
+          id: r.id,
+          name: r.name,
+          s: Number(r.s.toFixed(2)),
+          progressS: Number(r.progressS.toFixed(2)),
+          d: Number(r.d.toFixed(2)),
+          speedMs: Number(r.speed.toFixed(2)),
+          latVelMs: Number(r.latVel.toFixed(2)),
+          psi: Number(r.psi.toFixed(3))
+        })),
         input: { ...this.lastInputFrame },
         physics: this.lastPhysOut
           ? {
@@ -1073,9 +1142,9 @@ export class RaceEngine {
     slot: number,
     personalityOverride?: AIPersonalityId
   ): void {
-    const laneOffsets = [-4.2, 0, 4.2, -4.2, 0, 4.2];
-    const startS = 28 - Math.floor(slot / 3) * 11;
-    const startD = laneOffsets[slot % 6];
+    const laneOffsets = [-7.8, -2.6, 2.6, 7.8, -7.8, -2.6, 2.6, 7.8, -7.8, -2.6, 2.6, 7.8];
+    const startS = 40 - Math.floor(slot / 4) * 11 - (slot % 2) * 2.4;
+    const startD = laneOffsets[slot % laneOffsets.length];
     const pSpec =
       AI_PERSONALITY_POOL.find((p) => p.id === personalityOverride) ||
       AI_PERSONALITY_POOL[slot % AI_PERSONALITY_POOL.length];
@@ -1105,6 +1174,18 @@ export class RaceEngine {
     this.labelsLayer.appendChild(labelEl);
 
     const aiStats = computeCarStats(carBuild);
+    const aiProfile = getVehicleHandlingProfile(carBuild.chassis);
+    const minMass = Math.round(aiProfile.massKg * 0.85);
+    const massKg = Math.max(minMass, aiProfile.massKg - carBuild.upgrades.weight * 22);
+    const widthScale =
+      carBuild.bodyConfig.bodyWidth === 2 ? 1.06 : carBuild.bodyConfig.bodyWidth === 0 ? 0.95 : 1.0;
+    const lengthScale =
+      carBuild.bodyConfig.wheelbase === 2 ? 1.06 : carBuild.bodyConfig.wheelbase === 0 ? 0.95 : 1.0;
+    const halfL = aiProfile.bodyLengthM * lengthScale * 0.5;
+    const halfW = aiProfile.bodyWidthM * widthScale * 0.5;
+    const yawInertia =
+      ((massKg * (4 * halfL * halfL + 4 * halfW * halfW)) / 12) * aiProfile.yawInertiaFactor;
+
     this.rivals.push({
       id,
       name,
@@ -1119,9 +1200,18 @@ export class RaceEngine {
       carBuild,
       rig,
       s: startS,
+      progressS: startS,
       d: startD,
       h: 0,
       speed: 0,
+      latVel: 0,
+      yawVel: 0,
+      psi: 0,
+      massKg,
+      yawInertia,
+      halfL,
+      halfW,
+      hitRecoveryTimer: 0,
       targetSpeed: aiStats.physTopSpeedMs * pSpec.paceBias,
       laneTarget: startD,
       laneTimer: pSpec.laneInterval * (0.6 + Math.random() * 0.6),
@@ -1184,11 +1274,23 @@ export class RaceEngine {
   public applyPeerTelemetry(tel: PeerTelemetry): void {
     const rival = this.rivals.find((r) => r.id === tel.uid);
     if (!rival) return;
+    if (typeof tel.progressS === 'number' && Number.isFinite(tel.progressS)) {
+      rival.progressS = tel.progressS;
+    } else if (this.track.isClosedLoop) {
+      let ds = tel.s - rival.s;
+      const halfL = this.track.totalLength * 0.5;
+      if (ds < -halfL) ds += this.track.totalLength;
+      else if (ds > halfL) ds -= this.track.totalLength;
+      rival.progressS += ds;
+    } else {
+      rival.progressS = tel.s;
+    }
     rival.s = tel.s;
     rival.d = tel.d;
     rival.h = Math.max(0, tel.h);
     rival.speed = tel.speed;
     rival.yaw = tel.yaw;
+    rival.psi = -tel.yaw;
     rival.pitch = tel.pitch;
     rival.roll = tel.roll;
     rival.nitro = tel.nitro;
@@ -1430,12 +1532,18 @@ export class RaceEngine {
 
     const prevS = this.lastPhysOut?.s ?? this.currPose.s;
     const prevD = this.lastPhysOut?.d ?? this.currPose.d;
+    const prevProgressS = this.raceProgressS;
 
-    // Check drafting behind rivals
+    // Check aerodynamic slipstream drafting behind rivals (wrap-aware on closed circuits)
     this.drafting = false;
     for (const r of this.rivals) {
-      const ds = r.s - prevS;
-      if (ds > 7 && ds < 36 && Math.abs(r.d - prevD) < 3.4) {
+      let ds = r.s - prevS;
+      if (this.track.isClosedLoop) {
+        const halfL = this.track.totalLength * 0.5;
+        if (ds > halfL) ds -= this.track.totalLength;
+        else if (ds < -halfL) ds += this.track.totalLength;
+      }
+      if (ds > 7 && ds < 38 && Math.abs(r.d - prevD) < 3.2) {
         this.drafting = true;
         break;
       }
@@ -1482,6 +1590,27 @@ export class RaceEngine {
       else if (deltaS > halfL) deltaS -= this.track.totalLength;
     }
     this.raceProgressS += deltaS;
+
+    // Multi-Lap Circuit Progression & Per-Lap World Event Reset
+    if (this.mode === 'race' && this.track.isClosedLoop && canDrive && !this.finishNotified) {
+      const computedLap = Math.min(
+        this.totalLaps,
+        Math.max(1, Math.floor(Math.max(0, this.raceProgressS) / this.track.totalLength) + 1)
+      );
+      if (computedLap > this.currentLap) {
+        this.currentLap = computedLap;
+        this.speedTrapPassed = false;
+        this.driftZoneActive = false;
+        this.driftZoneDone = false;
+        this.driftZoneScore = 0;
+        const lapMsg =
+          computedLap === this.totalLaps
+            ? `🏁 اللفة الأخيرة (${computedLap} / ${this.totalLaps}) — انطلق بأقصى قوة!`
+            : `🔄 اللفة ${computedLap} / ${this.totalLaps} — رادار السرعة ومنطقة الانزلاق متجددة!`;
+        this.triggerWorldBanner(lapMsg, 3.6);
+        this.audio.playSkillChime();
+      }
+    }
 
     // Audio & event triggers (gearbox-synchronized shift acoustics!)
     if (out.justHitBoost) {
@@ -1535,7 +1664,6 @@ export class RaceEngine {
       this.scratchSparkNorm.copy(curFrame.right).multiplyScalar(-out.impactSide);
       this.vfx.emitCollisionSparks(this.scratchSparkPos, this.scratchSparkNorm, out.impactIntensity);
     } else if (canDrive) {
-      // Only award Clean Racing while strictly ON paved asphalt (NOT off-road on dirt/gravel/sand!)
       if (onDirtRoad) {
         this.cleanTimer = 0;
       } else if (out.speedKmh > 65) {
@@ -1547,7 +1675,6 @@ export class RaceEngine {
     if (canDrive && !this.stageCameraLock) {
       const we = this.track.worldEvents;
       const crossedForwardNormal = Math.abs(out.s - prevS) < 80;
-      // 1) Speed Trap Radar Gate
       if (!this.speedTrapPassed && crossedForwardNormal && prevS < we.speedTrapS && out.s >= we.speedTrapS) {
         this.speedTrapPassed = true;
         const trapKmh = Math.round(out.speedKmh);
@@ -1567,7 +1694,6 @@ export class RaceEngine {
         });
       }
 
-      // 2) Coastal Drift Zone (uses physics driftQuality: smoothness, lineQuality, speed & angle — ZERO points for wild spins!)
       if (!this.driftZoneDone) {
         if (!this.driftZoneActive && out.s >= we.driftZoneStartS && out.s < we.driftZoneEndS) {
           this.driftZoneActive = true;
@@ -1652,7 +1778,7 @@ export class RaceEngine {
       }
     }
 
-    // Skill Chain triggers (drift rewards controlled quality only, never uncontrolled spins!)
+    // Skill Chain triggers
     if (canDrive) {
       if (out.speedKmh > 250 && Math.random() < fixedDt * 1.2) {
         this.addSkill(out.speedKmh > 305 ? 'ULTIMATE SPEED' : 'AWESOME SPEED', out.speedKmh > 305 ? 500 : 250, 0.2);
@@ -1674,13 +1800,6 @@ export class RaceEngine {
           drivenKmDelta: 0.45
         });
       }
-      for (const r of this.rivals) {
-        if (!this.passedSet.has(r.id) && prevS < r.s && out.s >= r.s) {
-          this.passedSet.add(r.id);
-          this.addSkill('GREAT PASS', 300, 0.3);
-          this.audio.playSkillChime();
-        }
-      }
     }
 
     if (this.skillTimer > 0) {
@@ -1693,64 +1812,141 @@ export class RaceEngine {
       }
     }
 
-    // Update AI rivals with distinct personalities (GDD Part 9.2) + elastic car-to-car contact
-    this.rivalBumpCooldown = Math.max(0, this.rivalBumpCooldown - fixedDt);
-    for (const r of this.rivals) {
-      if (!r.isOnline) {
-        if (this.phase === 'racing' || this.phase === 'finished') {
-          r.laneTimer -= fixedDt;
-          if (r.laneTimer <= 0) {
-            r.laneTimer = r.laneInterval * (0.7 + Math.random() * 0.7);
-            if (r.personality === 'defensive') {
-              r.laneTarget = THREE.MathUtils.clamp(out.d * 0.45, -4.5, 4.5);
-            } else if (r.personality === 'aggressive' && Math.abs(r.s - out.s) < 28) {
-              r.laneTarget = out.d > 0 ? -4.2 : 4.2;
-            } else {
-              r.laneTarget = (Math.random() - 0.5) * 9.0;
+    // Step Smart 4-Lane AI Rivals (multi-lap wrap, traffic overtaking, physical lateral/yaw state)
+    const trackLen = this.track.totalLength;
+    const FOUR_LANES = [-8.2, -2.75, 2.75, 8.2];
+    for (let rIdx = 0; rIdx < this.rivals.length; rIdx++) {
+      const r = this.rivals[rIdx];
+      const prevRProgress = r.progressS;
+
+      if (!r.isOnline && (this.phase === 'racing' || this.phase === 'finished')) {
+        r.hitRecoveryTimer = Math.max(0, r.hitRecoveryTimer - fixedDt);
+        const rsmp = this.track.sampleAt(r.s);
+        const maxLaneD = Math.max(5.5, rsmp.width * 0.5 - r.halfW - 1.05);
+
+        r.laneTimer -= fixedDt;
+        // Proactive lookahead traffic overtake across the 4 spacious highway lanes
+        let blockedAhead = false;
+        const checkBlocker = (otherS: number, otherD: number, otherSpeed: number) => {
+          let ds = otherS - r.s;
+          if (this.track.isClosedLoop) {
+            if (ds > trackLen * 0.5) ds -= trackLen;
+            else if (ds < -trackLen * 0.5) ds += trackLen;
+          }
+          if (ds > 2.0 && ds < 25.0 && Math.abs(otherD - r.d) < 2.55 && otherSpeed < r.speed + 3.5) {
+            blockedAhead = true;
+          }
+        };
+        checkBlocker(out.s, out.d, out.forwardSpeedMs);
+        for (let j = 0; j < this.rivals.length; j++) {
+          if (j === rIdx) continue;
+          checkBlocker(this.rivals[j].s, this.rivals[j].d, this.rivals[j].speed);
+        }
+
+        if (r.laneTimer <= 0 || (blockedAhead && r.hitRecoveryTimer <= 0.05)) {
+          r.laneTimer = (blockedAhead ? 0.85 : r.laneInterval) * (0.75 + Math.random() * 0.55);
+          if (blockedAhead) {
+            // Pick the clearest of the 4 highway lanes closest to current lateral offset
+            let bestLane = r.laneTarget;
+            let bestScore = -1e9;
+            for (const cand of FOUR_LANES) {
+              const clampedCand = THREE.MathUtils.clamp(cand, -maxLaneD, maxLaneD);
+              let minClear = 42.0;
+              const evalClear = (os: number, od: number) => {
+                let ds = os - r.s;
+                if (this.track.isClosedLoop) {
+                  if (ds > trackLen * 0.5) ds -= trackLen;
+                  else if (ds < -trackLen * 0.5) ds += trackLen;
+                }
+                if (ds > -4.0 && ds < 30.0 && Math.abs(od - clampedCand) < 2.6) {
+                  minClear = Math.min(minClear, Math.max(0, ds + 4.0));
+                }
+              };
+              evalClear(out.s, out.d);
+              for (let j = 0; j < this.rivals.length; j++) {
+                if (j !== rIdx) evalClear(this.rivals[j].s, this.rivals[j].d);
+              }
+              const score = minClear * 2.4 - Math.abs(clampedCand - r.d) * 0.65;
+              if (score > bestScore) {
+                bestScore = score;
+                bestLane = clampedCand;
+              }
             }
+            r.laneTarget = bestLane;
+          } else if (r.personality === 'defensive' && Math.abs(this.raceProgressS - r.progressS) < 35) {
+            r.laneTarget = THREE.MathUtils.clamp(out.d * 0.72, -maxLaneD, maxLaneD);
+          } else if (r.personality === 'aggressive' && Math.abs(this.raceProgressS - r.progressS) < 28) {
+            r.laneTarget = THREE.MathUtils.clamp(out.d + (out.d >= 0 ? -3.4 : 3.4), -maxLaneD, maxLaneD);
+          } else {
+            const pick = FOUR_LANES[Math.floor(Math.random() * FOUR_LANES.length)];
+            r.laneTarget = THREE.MathUtils.clamp(pick + (Math.random() - 0.5) * 1.6, -maxLaneD, maxLaneD);
           }
-          const rsmp = this.track.sampleAt(r.s);
-          const gap = this.raceProgressS - r.s;
-          const rubber = THREE.MathUtils.clamp(gap * 0.08, -10, 12);
-          const curveSlow = Math.max(0.74, 1 - Math.abs(rsmp.curvature) * (18 / r.cornerFactor));
-          const nitroBoost = r.nitro ? 7.5 : 0;
-          const goal = Math.min((r.targetSpeed + rubber + nitroBoost) * curveSlow + (rsmp.isBoost ? 18 : 0), 106);
-          r.speed += (goal - r.speed) * Math.min(1, fixedDt * 1.45);
-          r.s = Math.min(this.track.totalLength - 18, r.s + r.speed * fixedDt);
-          const prevRD = r.d;
-          r.d += (r.laneTarget - r.d) * Math.min(1, fixedDt * 2.0);
-          r.yaw = THREE.MathUtils.clamp(-(r.d - prevRD) / Math.max(0.05, r.speed * fixedDt) * 0.6, -0.22, 0.22);
-          r.h = 0;
-          r.boost = rsmp.isBoost;
-          r.nitro = Math.random() < r.nitroChance ? !r.nitro : r.nitro;
-          if (!r.finished && r.s >= this.finishS) {
-            r.finished = true;
-            r.finishTimeMs = this.raceElapsedMs;
-          }
+        }
+
+        const gap = this.raceProgressS - r.progressS;
+        const rubber = THREE.MathUtils.clamp(gap * 0.045, -8.5, 11.5);
+        const curveSlow = Math.max(0.74, 1 - Math.abs(rsmp.curvature) * (18 / r.cornerFactor));
+        const nitroBoost = r.nitro ? 7.0 : 0;
+        const goal = Math.min((r.targetSpeed + rubber + nitroBoost) * curveSlow + (rsmp.isBoost ? 16 : 0), 106);
+        r.speed = Math.max(6, r.speed + (goal - r.speed) * Math.min(1, fixedDt * 1.45));
+
+        // Spring-damper lateral steering + post-collision tire scrub damping
+        const steerAuthority = r.hitRecoveryTimer > 0 ? 0.42 : 1.0;
+        const latErr = THREE.MathUtils.clamp(r.laneTarget, -maxLaneD, maxLaneD) - r.d;
+        const desiredLatVel = THREE.MathUtils.clamp(latErr * 1.85, -8.5, 8.5) * steerAuthority;
+        r.latVel += (desiredLatVel - r.latVel) * (1 - Math.exp(-5.8 * fixedDt));
+        r.d += r.latVel * fixedDt;
+
+        // Guardrail containment for AI rivals so bumped AI cars rebound off barriers realistically
+        const aiRailLimit = rsmp.width * 0.5 + (rsmp.shoulderWidth > 0 ? 2.1 : 0.45) - r.halfW;
+        if (r.d > aiRailLimit) {
+          r.d = aiRailLimit;
+          if (r.latVel > 0) r.latVel = -r.latVel * 0.25;
+        } else if (r.d < -aiRailLimit) {
+          r.d = -aiRailLimit;
+          if (r.latVel < 0) r.latVel = -r.latVel * 0.25;
+        }
+
+        // Yaw dynamics: blend natural lane-change heading with external collision yaw impulse
+        const targetPsi = THREE.MathUtils.clamp(Math.atan2(r.latVel, Math.max(8, r.speed)), -0.34, 0.34);
+        const yawSpring = (targetPsi - r.psi) * 14.0 - r.yawVel * 5.6;
+        r.yawVel += yawSpring * fixedDt;
+        r.psi = THREE.MathUtils.clamp(r.psi + r.yawVel * fixedDt, -0.78, 0.78);
+        r.yaw = -r.psi;
+        r.roll = THREE.MathUtils.clamp(-r.latVel * 0.008, -0.04, 0.04);
+
+        const forwardStep = r.speed * Math.cos(r.psi) * fixedDt;
+        r.progressS += forwardStep;
+        if (this.track.isClosedLoop) {
+          r.s = ((r.progressS % trackLen) + trackLen) % trackLen;
+        } else {
+          r.progressS = Math.min(trackLen - 12, r.progressS);
+          r.s = r.progressS;
+        }
+
+        r.h = 0;
+        r.boost = rsmp.isBoost;
+        r.nitro = Math.random() < r.nitroChance ? !r.nitro : r.nitro;
+        if (!r.finished && r.progressS >= this.finishS) {
+          r.finished = true;
+          r.finishTimeMs = this.raceElapsedMs;
         }
       }
 
-      // Elastic car-to-car contact response
-      if (
-        canDrive &&
-        this.rivalBumpCooldown <= 0 &&
-        Math.abs(r.s - out.s) < 4.4 &&
-        Math.abs(r.d - out.d) < 2.2 &&
-        Math.abs(r.h - out.h) < 1.8
-      ) {
-        const pushSign = out.d >= r.d ? 1 : -1;
-        this.physics.applyRivalBump(pushSign * 3.8, 0.92);
-        this.rivalBumpCooldown = 0.45;
-        this.collisionsCount += 1;
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.38);
-        this.audio.playImpact(0.75);
-        this.scratchSparkPos.copy(this.playerRig.root.position).lerp(r.rig.root.position, 0.5);
-        this.scratchSparkPos.y += 0.65;
-        this.scratchSparkNorm.copy(curFrame.right).multiplyScalar(pushSign);
-        this.vfx.emitCollisionSparks(this.scratchSparkPos, this.scratchSparkNorm, 0.75);
+      if (canDrive && !this.passedSet.has(r.id) && prevProgressS < prevRProgress && this.raceProgressS >= r.progressS) {
+        this.passedSet.add(r.id);
+        this.addSkill('GREAT PASS', 300, 0.3);
+        this.audio.playSkillChime();
       }
 
       r.rig.spinWheels(r.speed * fixedDt, 0);
+    }
+
+    // Authoritative 120Hz 2D Oriented-Bounding-Box (OBB / SAT) Rigid-Body Car-to-Car Collision Solver
+    this.carCollisionAudioCooldown = Math.max(0, this.carCollisionAudioCooldown - fixedDt);
+    this.rivalBumpCooldown = Math.max(0, this.rivalBumpCooldown - fixedDt);
+    if (this.mode === 'race' && this.rivals.length > 0 && (canDrive || this.phase === 'finished')) {
+      this.resolveCarToCarCollisions(fixedDt, canDrive);
     }
 
     // End-of-region handling: Closed-loop Free Roam drives continuously 360° with ZERO teleport!
@@ -1790,11 +1986,315 @@ export class RaceEngine {
     }
   }
 
+  /**
+   * Exact 2D Separating Axis Theorem (SAT) Oriented Bounding Box test + Rigid-Body Impulse Solver
+   * in curvilinear track coordinates (s, d) for Player <-> Rivals and AI <-> AI Rivals.
+   * Guarantees zero car-through-car mesh clipping and realistic momentum & yaw transfer.
+   */
+  private testObbOverlap2D(
+    ds: number,
+    dd: number,
+    psiA: number,
+    halfLA: number,
+    halfWA: number,
+    psiB: number,
+    halfLB: number,
+    halfWB: number
+  ): { pen: number; ns: number; nd: number; cs: number; cd: number } | null {
+    return RaceEngine.computeObbOverlap2D(ds, dd, psiA, halfLA, halfWA, psiB, halfLB, halfWB);
+  }
+
+  public static computeObbOverlap2D(
+    ds: number,
+    dd: number,
+    psiA: number,
+    halfLA: number,
+    halfWA: number,
+    psiB: number,
+    halfLB: number,
+    halfWB: number
+  ): { pen: number; ns: number; nd: number; cs: number; cd: number } | null {
+    const fAs = Math.cos(psiA);
+    const fAd = Math.sin(psiA);
+    const rAs = -fAd;
+    const rAd = fAs;
+
+    const fBs = Math.cos(psiB);
+    const fBd = Math.sin(psiB);
+    const rBs = -fBd;
+    const rBd = fBs;
+
+    let minPen = Infinity;
+    let bestNs = 1;
+    let bestNd = 0;
+    let bestRA = halfLA;
+    let bestRB = halfLB;
+
+    const axes: ReadonlyArray<readonly [number, number]> = [
+      [fAs, fAd],
+      [rAs, rAd],
+      [fBs, fBd],
+      [rBs, rBd]
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const us = axes[i][0];
+      const ud = axes[i][1];
+      const projA = halfLA * Math.abs(fAs * us + fAd * ud) + halfWA * Math.abs(rAs * us + rAd * ud);
+      const projB = halfLB * Math.abs(fBs * us + fBd * ud) + halfWB * Math.abs(rBs * us + rBd * ud);
+      const centerProj = ds * us + dd * ud;
+      const overlap = projA + projB - Math.abs(centerProj);
+      if (!Number.isFinite(overlap) || overlap <= 0) {
+        return null;
+      }
+      if (overlap < minPen) {
+        minPen = overlap;
+        const sign = centerProj >= 0 ? 1 : -1;
+        bestNs = us * sign;
+        bestNd = ud * sign;
+        bestRA = projA;
+        bestRB = projB;
+      }
+    }
+
+    const cs = ds * 0.5 + bestNs * (bestRA - bestRB) * 0.5;
+    const cd = dd * 0.5 + bestNd * (bestRA - bestRB) * 0.5;
+    return { pen: minPen, ns: bestNs, nd: bestNd, cs, cd };
+  }
+
+  private resolveCarToCarCollisions(_fixedDt: number, canDrive: boolean): void {
+    const trackLen = this.track.totalLength;
+    const halfTrack = trackLen * 0.5;
+    const rotFactor = 0.44; // Tire-ground scrub damping on rotational impulse
+
+    // 1) Player <-> Every Rival (AI & Online Peers)
+    if (canDrive) {
+      for (let i = 0; i < this.rivals.length; i++) {
+        const r = this.rivals[i];
+        const p = this.physics.getCollisionBodyState();
+        if (Math.abs(r.h - p.h) > 1.75) continue;
+
+        let ds = r.s - p.s;
+        if (this.track.isClosedLoop) {
+          if (ds > halfTrack) ds -= trackLen;
+          else if (ds < -halfTrack) ds += trackLen;
+        }
+        const dd = r.d - p.d;
+        if (Math.abs(ds) > 6.2 || Math.abs(dd) > 5.0) continue;
+
+        const hit = this.testObbOverlap2D(ds, dd, p.psi, p.halfL, p.halfW, r.psi, r.halfL, r.halfW);
+        if (!hit) continue;
+
+        const invMP = 1 / p.massKg;
+        const invMR = r.isOnline ? 0 : 1 / r.massKg;
+        const invMSum = invMP + invMR;
+        if (invMSum <= 0) continue;
+
+        const frame = this.track.queryTrack(p.s, p.d);
+        const maxAbsD = frame.width * 0.5 + (frame.shoulderWidth > 0 ? 2.45 : 0.72);
+
+        // Exact Minimum-Translation-Vector (MTV) positional separation (0 mesh overlap!)
+        const corr = (Math.max(0, hit.pen - 0.003) * 1.02) / invMSum;
+        const depenPS = -hit.ns * corr * invMP;
+        const depenPD = -hit.nd * corr * invMP;
+        const depenRS = hit.ns * corr * invMR;
+        const depenRD = hit.nd * corr * invMR;
+
+        // Contact-point velocities v + w x r
+        const rAs = hit.cs;
+        const rAd = hit.cd;
+        const rBs = hit.cs - ds;
+        const rBd = hit.cd - dd;
+
+        const vAs = p.vAlong - p.yawRate * rAd;
+        const vAd = p.vAcross + p.yawRate * rAs;
+        const rVAlong = r.speed * Math.cos(r.psi);
+        const rVAcross = r.latVel;
+        const vBs = rVAlong - r.yawVel * rBd;
+        const vBd = rVAcross + r.yawVel * rBs;
+
+        const rvs = vBs - vAs;
+        const rvd = vBd - vAd;
+        const velNorm = rvs * hit.ns + rvd * hit.nd;
+        const ts = -hit.nd;
+        const td = hit.ns;
+        const velTan = rvs * ts + rvd * td;
+
+        let dvAlongP = 0;
+        let dvAcrossP = 0;
+        let dYawP = 0;
+        let dvAlongR = 0;
+        let dvAcrossR = 0;
+        let dYawR = 0;
+        let impactSpeed = 0;
+
+        if (velNorm < 0) {
+          impactSpeed = -velNorm;
+          const restitution = impactSpeed > 3.2 ? 0.26 : 0.14;
+          const invIP = 1 / p.yawInertia;
+          const invIR = r.isOnline ? 0 : 1 / r.yawInertia;
+          const rnA = rAs * hit.nd - rAd * hit.ns;
+          const rnB = rBs * hit.nd - rBd * hit.ns;
+          const denom = invMSum + rotFactor * (rnA * rnA * invIP + rnB * rnB * invIR);
+
+          const j = (-(1 + restitution) * velNorm) / Math.max(1e-5, denom);
+          const jt = THREE.MathUtils.clamp(-velTan / Math.max(1e-5, denom), -j * 0.18, j * 0.18);
+          const Js = j * hit.ns + jt * ts;
+          const Jd = j * hit.nd + jt * td;
+
+          dvAlongP = -Js * invMP;
+          dvAcrossP = -Jd * invMP;
+          dYawP = -(rAs * Jd - rAd * Js) * invIP * rotFactor;
+
+          dvAlongR = Js * invMR;
+          dvAcrossR = Jd * invMR;
+          dYawR = (rBs * Jd - rBd * Js) * invIR * rotFactor;
+        }
+
+        const cosP = Math.cos(p.psi);
+        const sinP = Math.sin(p.psi);
+        const localZ = rAs * cosP + rAd * sinP;
+        const localX = -rAs * sinP + rAd * cosP;
+        const impactStrength = THREE.MathUtils.clamp(impactSpeed / 14.0 + Math.abs(velTan) / 38.0, 0.08, 1.0);
+
+        const prevPS = p.s;
+        const updatedP = this.physics.applyCarCollision({
+          depenS: depenPS,
+          depenD: depenPD,
+          dvAlong: dvAlongP,
+          dvAcross: dvAcrossP,
+          dYawRate: dYawP,
+          maxAbsD,
+          impactStrength,
+          contactLocalX: localX,
+          contactLocalZ: localZ
+        });
+
+        let appliedDS = updatedP.s - prevPS;
+        if (this.track.isClosedLoop) {
+          if (appliedDS > halfTrack) appliedDS -= trackLen;
+          else if (appliedDS < -halfTrack) appliedDS += trackLen;
+        }
+        this.raceProgressS += appliedDS;
+        this.currPose.s = updatedP.s;
+        this.currPose.d = updatedP.d;
+        if (this.lastPhysOut) {
+          this.lastPhysOut.s = updatedP.s;
+          this.lastPhysOut.d = updatedP.d;
+        }
+
+        if (!r.isOnline) {
+          r.progressS += depenRS;
+          r.s = this.track.isClosedLoop
+            ? ((r.progressS % trackLen) + trackLen) % trackLen
+            : THREE.MathUtils.clamp(r.progressS, 0, trackLen - 12);
+          const rLimitD = Math.max(2.0, maxAbsD - r.halfW - 0.1);
+          r.d = THREE.MathUtils.clamp(r.d + depenRD, -rLimitD, rLimitD);
+          r.speed = THREE.MathUtils.clamp(r.speed + dvAlongR, 3, 118);
+          r.latVel = THREE.MathUtils.clamp(r.latVel + dvAcrossR, -16, 16);
+          r.yawVel = THREE.MathUtils.clamp(r.yawVel + THREE.MathUtils.clamp(dYawR, -1.1, 1.1), -2.4, 2.4);
+          if (impactSpeed > 1.8) {
+            r.hitRecoveryTimer = Math.max(r.hitRecoveryTimer, 0.48);
+          }
+        }
+
+        // Visual sparks, camera jolt & natural stereo-panned sheet-metal/bumper collision audio
+        if (impactSpeed > 1.1 || (Math.abs(velTan) > 4.0 && this.carCollisionAudioCooldown <= 0)) {
+          if (impactSpeed > 2.6 && this.rivalBumpCooldown <= 0) {
+            this.collisionsCount += 1;
+            this.cleanTimer = 0;
+            this.rivalBumpCooldown = 0.45;
+          }
+          if (!this.reduceMotion) {
+            this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(0.44, impactStrength * 0.42));
+          }
+          if (this.carCollisionAudioCooldown <= 0) {
+            const panSign = THREE.MathUtils.clamp(localX / Math.max(0.5, p.halfW), -1, 1);
+            this.audio.playCarCollision(Math.max(1.2, impactSpeed), Math.abs(velTan), panSign);
+            this.carCollisionAudioCooldown = impactSpeed > 3.0 ? 0.085 : 0.13;
+          }
+          this.scratchSparkPos
+            .copy(frame.pos)
+            .addScaledVector(frame.tangent, rAs)
+            .addScaledVector(frame.right, p.d + rAd)
+            .addScaledVector(frame.up, 0.58);
+          this.scratchSparkNorm
+            .copy(frame.tangent)
+            .multiplyScalar(-hit.ns)
+            .addScaledVector(frame.right, -hit.nd)
+            .normalize();
+          this.vfx.emitCollisionSparks(this.scratchSparkPos, this.scratchSparkNorm, impactStrength);
+        }
+      }
+    }
+
+    // 2) AI Rival <-> AI Rival rigid-body collisions (prevents AI cars from stacking/ghosting inside each other!)
+    for (let i = 0; i < this.rivals.length; i++) {
+      const a = this.rivals[i];
+      for (let j = i + 1; j < this.rivals.length; j++) {
+        const b = this.rivals[j];
+        if (a.isOnline && b.isOnline) continue;
+        if (Math.abs(b.h - a.h) > 1.75) continue;
+
+        let ds = b.s - a.s;
+        if (this.track.isClosedLoop) {
+          if (ds > halfTrack) ds -= trackLen;
+          else if (ds < -halfTrack) ds += trackLen;
+        }
+        const dd = b.d - a.d;
+        if (Math.abs(ds) > 6.0 || Math.abs(dd) > 4.8) continue;
+
+        const hit = this.testObbOverlap2D(ds, dd, a.psi, a.halfL, a.halfW, b.psi, b.halfL, b.halfW);
+        if (!hit) continue;
+
+        const invMA = a.isOnline ? 0 : 1 / a.massKg;
+        const invMB = b.isOnline ? 0 : 1 / b.massKg;
+        const invMSum = invMA + invMB;
+        if (invMSum <= 0) continue;
+
+        const corr = (Math.max(0, hit.pen - 0.004) * 1.01) / invMSum;
+        if (!a.isOnline) {
+          a.progressS -= hit.ns * corr * invMA;
+          a.s = this.track.isClosedLoop
+            ? ((a.progressS % trackLen) + trackLen) % trackLen
+            : THREE.MathUtils.clamp(a.progressS, 0, trackLen - 12);
+          a.d -= hit.nd * corr * invMA;
+        }
+        if (!b.isOnline) {
+          b.progressS += hit.ns * corr * invMB;
+          b.s = this.track.isClosedLoop
+            ? ((b.progressS % trackLen) + trackLen) % trackLen
+            : THREE.MathUtils.clamp(b.progressS, 0, trackLen - 12);
+          b.d += hit.nd * corr * invMB;
+        }
+
+        const rvs = b.speed * Math.cos(b.psi) - a.speed * Math.cos(a.psi);
+        const rvd = b.latVel - a.latVel;
+        const velNorm = rvs * hit.ns + rvd * hit.nd;
+        if (velNorm < 0) {
+          const jImp = (-(1 + 0.22) * velNorm) / invMSum;
+          const Js = jImp * hit.ns;
+          const Jd = jImp * hit.nd;
+          if (!a.isOnline) {
+            a.speed = THREE.MathUtils.clamp(a.speed - Js * invMA, 4, 118);
+            a.latVel = THREE.MathUtils.clamp(a.latVel - Jd * invMA, -14, 14);
+            a.hitRecoveryTimer = Math.max(a.hitRecoveryTimer, 0.35);
+          }
+          if (!b.isOnline) {
+            b.speed = THREE.MathUtils.clamp(b.speed + Js * invMB, 4, 118);
+            b.latVel = THREE.MathUtils.clamp(b.latVel + Jd * invMB, -14, 14);
+            b.hitRecoveryTimer = Math.max(b.hitRecoveryTimer, 0.35);
+          }
+        }
+      }
+    }
+  }
+
   private getCurrentPosition(): number {
     const myS = this.raceProgressS;
     let pos = 1;
     for (const r of this.rivals) {
-      if (r.s > myS) pos++;
+      if (r.progressS > myS) pos++;
     }
     return pos;
   }
@@ -1802,13 +2302,13 @@ export class RaceEngine {
   private buildFinishSummary(): RaceFinishSummary {
     const pos = this.getCurrentPosition();
     const totalRacers = this.rivals.length + 1;
-    const baseReward = [6500, 4800, 3600, 2600, 2000, 1500][pos - 1] || 1500;
-    const skillBonus = Math.min(8000, Math.round(this.totalSkillBanked * 0.14));
-    const onlineBonus = this.config.isOnline ? 1500 : 0;
+    const baseReward = [9500, 7200, 5600, 4400, 3500, 2900, 2500, 2200][pos - 1] || 2200;
+    const skillBonus = Math.min(10000, Math.round(this.totalSkillBanked * 0.14));
+    const onlineBonus = this.config.isOnline ? 2000 : 0;
     const creditsEarned = baseReward + skillBonus + onlineBonus;
     const xpEarned = Math.min(
-      4800,
-      Math.round((7 - pos) * 140 + this.totalSkillBanked * 0.03 + (this.config.isOnline ? 180 : 0))
+      6000,
+      Math.round(Math.max(1, 9 - pos) * 165 + this.totalSkillBanked * 0.03 + (this.config.isOnline ? 220 : 0))
     );
 
     const standings = [
@@ -1823,7 +2323,7 @@ export class RaceEngine {
       ...this.rivals.map((r) => {
         const estRemainingMs = r.finished
           ? 0
-          : Math.round(((this.finishS - r.s) / Math.max(20, r.speed || 55)) * 1000);
+          : Math.round((Math.max(0, this.finishS - r.progressS) / Math.max(20, r.speed || 55)) * 1000);
         return {
           name: r.name,
           isPlayer: false,
@@ -2144,7 +2644,9 @@ export class RaceEngine {
 
       for (const r of this.rivals) {
         this.positionCarOnTrack(r.rig.root, r.s, r.d, r.h, r.yaw, r.pitch, r.roll);
-        const closeEnough = Math.abs(r.s - visS) < 95;
+        const rawGap = Math.abs(r.s - visS);
+        const effGap = this.track.isClosedLoop ? Math.min(rawGap, this.track.totalLength - rawGap) : rawGap;
+        const closeEnough = effGap < 105;
         r.rig.setExhaustState(closeEnough && this.phase === 'racing', closeEnough && r.nitro, closeEnough && r.boost, false, this.time, false);
       }
 
@@ -2156,14 +2658,14 @@ export class RaceEngine {
       this.drivingLineMesh.update(this.track, visS, out.speedMs);
       this.telemetryOverlay.update(out, ctrl);
 
-      // Update vehicle-specific 7-layer engine, transmission, tire rolling, kerb, brake scrub, gravel/sand/wet & cockpit audio
+      // Update physical-combustion engine, tire rolling, kerb, brake scrub, gravel/sand/wet & cockpit audio
       let peakSlip = 0;
       let onDirt = false;
       let onWet = false;
       let dominantSurface: SurfaceType = curFrame.surface;
       for (let i = 0; i < 4; i++) {
         const w = out.wheels[i];
-        const slipMag = Math.max(Math.abs(w.slipRatio), Math.abs(w.lateralSlip), w.markIntensity);
+        const slipMag = Math.max(w.markIntensity, w.isLocked || w.isSpinning ? 0.72 : 0);
         if (slipMag > peakSlip) peakSlip = slipMag;
         if (w.surface === 'dirt' || w.surface === 'gravel' || w.surface === 'sand') {
           onDirt = true;
@@ -2208,6 +2710,7 @@ export class RaceEngine {
         this.lastTelemetryAt = performance.now();
         this.config.onSendTelemetry({
           s: out.s,
+          progressS: this.raceProgressS,
           d: out.d,
           h: out.h,
           speed: out.speedMs,
@@ -2264,6 +2767,8 @@ export class RaceEngine {
         inTunnel: this.inTunnel,
         position: this.getCurrentPosition(),
         totalRacers: this.rivals.length + 1,
+        currentLap: this.currentLap,
+        totalLaps: this.totalLaps,
         distanceLeftM: Math.max(0, Math.round(this.finishS - hudProgressS)),
         progressPct: Math.max(0, Math.min(100, (hudProgressS / this.finishS) * 100)),
         elapsedMs: this.raceElapsedMs,
@@ -2295,7 +2800,7 @@ export class RaceEngine {
         rivals: this.rivals.map((r) => ({
           id: r.id,
           name: r.name,
-          s: r.s,
+          s: r.progressS,
           isOnline: r.isOnline,
           finished: r.finished,
           finishTimeMs: r.finishTimeMs

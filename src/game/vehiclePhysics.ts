@@ -193,6 +193,20 @@ export const SURFACE_GRIP: Record<SurfaceType, number> = {
   gap: 0.0
 };
 
+export interface CollisionBodyState {
+  s: number;
+  d: number;
+  h: number;
+  psi: number;
+  vAlong: number;
+  vAcross: number;
+  yawRate: number;
+  massKg: number;
+  yawInertia: number;
+  halfL: number;
+  halfW: number;
+}
+
 const SURFACE_SPECS: Record<SurfaceType, SurfacePhysicsSpec> = {
   asphalt: { grip: 1.0, bScale: 1.0, cScale: 1.0, rollRes: 0.014 },
   skyway: { grip: 1.02, bScale: 1.02, cScale: 1.0, rollRes: 0.014 },
@@ -1076,6 +1090,61 @@ export class VehiclePhysics {
       this.pendingImpactIntensity = strength;
       this.pendingImpactSide = push >= 0 ? -1 : 1;
     }
+  }
+
+  public getCollisionBodyState(): CollisionBodyState {
+    const cosH = Math.cos(this.psi);
+    const sinH = Math.sin(this.psi);
+    return {
+      s: this.s,
+      d: this.d,
+      h: this.h,
+      psi: this.psi,
+      vAlong: this.vx * cosH - this.vy * sinH,
+      vAcross: this.vx * sinH + this.vy * cosH,
+      yawRate: this.yawRate,
+      massKg: this.massKg,
+      yawInertia: this.yawInertia,
+      halfL: this.carHalfL,
+      halfW: this.carHalfW
+    };
+  }
+
+  public applyCarCollision(opts: {
+    depenS: number;
+    depenD: number;
+    dvAlong: number;
+    dvAcross: number;
+    dYawRate: number;
+    maxAbsD: number;
+    impactStrength: number;
+    contactLocalX: number;
+    contactLocalZ: number;
+  }): { s: number; d: number } {
+    this.s = this.wrapOrClampS(this.s + opts.depenS);
+    const limitD = Math.max(2.0, opts.maxAbsD - this.carHalfW - 0.08);
+    this.d = clamp(this.d + opts.depenD, -limitD, limitD);
+
+    const cosH = Math.cos(this.psi);
+    const sinH = Math.sin(this.psi);
+    this.vx += opts.dvAlong * cosH + opts.dvAcross * sinH;
+    this.vy += -opts.dvAlong * sinH + opts.dvAcross * cosH;
+    this.yawRate = clamp(this.yawRate + clamp(opts.dYawRate, -0.88, 0.88), -2.4, 2.4);
+    this.externalImpulseTimer = Math.max(this.externalImpulseTimer, 0.16);
+
+    const jolt = clamp(opts.impactStrength, 0, 1.0) * 1.15;
+    if (jolt > 0.06) {
+      const fWeight = opts.contactLocalZ >= 0 ? 1.15 : 0.45;
+      const rWeight = opts.contactLocalZ <= 0 ? 1.15 : 0.45;
+      const lWeight = opts.contactLocalX <= 0 ? 1.15 : 0.45;
+      const rtWeight = opts.contactLocalX >= 0 ? 1.15 : 0.45;
+      this.wheelSuspVel[0] += jolt * fWeight * lWeight * 0.42;
+      this.wheelSuspVel[1] += jolt * fWeight * rtWeight * 0.42;
+      this.wheelSuspVel[2] += jolt * rWeight * lWeight * 0.42;
+      this.wheelSuspVel[3] += jolt * rWeight * rtWeight * 0.42;
+    }
+
+    return { s: this.s, d: this.d };
   }
 
   /**

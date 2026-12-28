@@ -71,7 +71,14 @@ const UPGRADE_COSTS = {
   nitro: [1800, 3800, 7400, 13000, 21000],
   weight: [1900, 4000, 7800, 14000, 22500]
 };
-const TRACK_SET = new Set(['sierra_canyon', 'red_rock_volcano', 'pacific_horizon']);
+const TRACK_SET = new Set([
+  'sierra_canyon',
+  'red_rock_volcano',
+  'pacific_horizon',
+  'tokyo_neon_bay',
+  'alpine_snow_pass',
+  'yas_grand_circuit'
+]);
 const STARTER_PARTS = [
   'chassis:valkyrie',
   'finish:metallic',
@@ -219,12 +226,12 @@ function createRaceSession({ uid, trackId, carId, pi, tier, isOnline, opponentsC
     pi,
     tier,
     isOnline: Boolean(isOnline),
-    opponentsCount: sanitizeInt(opponentsCount, 1, 5, 5),
+    opponentsCount: sanitizeInt(opponentsCount, 1, 15, 7),
     startedAtMs: Date.now(),
     used: false
   };
   raceSessions.set(sessionId, session);
-  setTimeout(() => raceSessions.delete(sessionId), 15 * 60 * 1000).unref();
+  setTimeout(() => raceSessions.delete(sessionId), 35 * 60 * 1000).unref();
   return session;
 }
 
@@ -645,18 +652,18 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
     session.used = true;
     raceSessions.delete(sessionId);
 
-    const minFinishMs = Math.max(20000, Math.min(elapsedRealMs, 600000));
-    const finishTimeMs = sanitizeInt(body.finishTimeMs, minFinishMs, 600000, minFinishMs);
+    const minFinishMs = Math.max(25000, Math.min(elapsedRealMs, 1800000));
+    const finishTimeMs = sanitizeInt(body.finishTimeMs, minFinishMs, 1800000, minFinishMs);
     const position = sanitizeInt(body.position, 1, session.opponentsCount + 1, 1);
-    const skillScore = sanitizeInt(body.skillScore, 0, 120000, 0);
+    const skillScore = sanitizeInt(body.skillScore, 0, 240000, 0);
     const rawMult = Number(body.maxMultiplier);
     const maxMultiplier = Number.isFinite(rawMult) ? Math.min(6, Math.max(1, rawMult)) : 1;
 
-    const participation = 1500;
-    const baseReward = [6500, 4800, 3600, 2600, 2000, 1500][position - 1] || 1500;
+    const participation = 2200;
+    const baseReward = [9500, 7200, 5600, 4400, 3500, 2900, 2500, 2200][position - 1] || 2200;
     const placement = Math.max(0, baseReward - participation);
-    const skillBonus = Math.min(8000, Math.round(skillScore * 0.14));
-    const onlineBonus = session.isOnline ? 1500 : 0;
+    const skillBonus = Math.min(10000, Math.round(skillScore * 0.14));
+    const onlineBonus = session.isOnline ? 2000 : 0;
     const creditsEarned = participation + placement + skillBonus + onlineBonus;
     const rewardBreakdown = {
       participation,
@@ -664,7 +671,7 @@ app.post('/api/races/finish', requireAuth, async (req, res) => {
       cleanBonus: skillBonus,
       onlineBonus
     };
-    const xpEarned = Math.min(4800, Math.round((7 - position) * 140 + skillScore * 0.03 + (session.isOnline ? 180 : 0)));
+    const xpEarned = Math.min(6000, Math.round(Math.max(1, 9 - position) * 165 + skillScore * 0.03 + (session.isOnline ? 220 : 0)));
 
     const out = await adminDb.runTransaction(async (tx) => {
       const pRef = adminDb.collection('profiles').doc(uid);
@@ -758,7 +765,7 @@ if (fs.existsSync(distDir)) {
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws/race' });
 
-const MAX_RACERS = 6;
+const MAX_RACERS = 8;
 const MATCH_PI_WINDOW = 95;
 const COUNTDOWN_MS = 6000;
 

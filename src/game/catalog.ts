@@ -21,7 +21,13 @@ export type SpoilerId = 'none' | 'lip' | 'gt_wing' | 'swan_neck';
 export type SplitterId = 'stock' | 'street' | 'race';
 export type DiffuserId = 'stock' | 'aero' | 'extreme';
 export type RimStyleId = 'five_spoke' | 'mesh' | 'turbofan' | 'aero_disc';
-export type TrackId = 'sierra_canyon' | 'red_rock_volcano' | 'pacific_horizon';
+export type TrackId =
+  | 'sierra_canyon'
+  | 'red_rock_volcano'
+  | 'pacific_horizon'
+  | 'tokyo_neon_bay'
+  | 'alpine_snow_pass'
+  | 'yas_grand_circuit';
 
 export type BumperStyleId = 'stock' | 'sport' | 'gt_aero';
 export type ExhaustStyleId = 'dual' | 'quad' | 'center_titanium';
@@ -144,6 +150,8 @@ export interface TrackDef {
   subtitleAr: string;
   lengthLabel: string;
   difficultyAr: string;
+  defaultLaps?: number;
+  biomeBadgeAr?: string;
   skyTop: number;
   skyHorizon: number;
   fogColor: number;
@@ -689,11 +697,13 @@ export const COLOR_NAMES_AR: Record<string, string> = {
 export const TRACKS: TrackDef[] = [
   {
     id: 'sierra_canyon',
-    nameAr: 'وادي سييرا السماوي',
-    nameEn: 'Sierra Canyon Skyway',
-    subtitleAr: 'طريق جبلي متصل وسط الصنوبر → نفق صخري بصدى حقيقي → جسر ساحلي فوق المحيط → أسفلت مبلل → خط النهاية',
-    lengthLabel: '3.6 KM',
-    difficultyAr: 'متوسط',
+    nameAr: 'وادي سييرا الكبير',
+    nameEn: 'Sierra Grand Circuit',
+    subtitleAr: 'حلبة جبلية وساحلية موسّعة (4 حارات · لفتان): غابات الصنوبر ← نفق صخري ← جسر المحيط المعلّق',
+    lengthLabel: '10.8 KM · 2 LAPS',
+    difficultyAr: 'متوازن · 4 حارات',
+    defaultLaps: 2,
+    biomeBadgeAr: '🌲 جبال وساحل',
     skyTop: 0x3b82d6,
     skyHorizon: 0xdbeafe,
     fogColor: 0xcbd5e1,
@@ -703,12 +713,65 @@ export const TRACKS: TrackDef[] = [
     accentRamp: 0xe6651e
   },
   {
+    id: 'tokyo_neon_bay',
+    nameAr: 'طوكيو باي السريع',
+    nameEn: 'Neo-Tokyo Bay Autobahn',
+    subtitleAr: 'أوتوبان مستقبلي عريض (4 حارات سريعة) بين ناطحات السحاب الزجاجية المضيئة وجسر خليج طوكيو',
+    lengthLabel: '10.4 KM',
+    difficultyAr: 'سرعة قصوى · 4 حارات',
+    defaultLaps: 1,
+    biomeBadgeAr: '🏙️ مدينة مستقبلية',
+    skyTop: 0x164e87,
+    skyHorizon: 0xc7e2fe,
+    fogColor: 0xb8d4f0,
+    terrainColor: 0x3e4c5e,
+    cliffColor: 0x475569,
+    waterColor: 0x0c4a6e,
+    accentRamp: 0x06b6d4
+  },
+  {
+    id: 'yas_grand_circuit',
+    nameAr: 'حلبة ياس الملكية GP',
+    nameEn: 'Horizon Marina Grand Prix',
+    subtitleAr: 'حلبة بطولة كبرى عريضة جدًا (27م · لفتان) بمدرجات جماهيرية، مرسى يخوت، ومستقيمات سرعة عالية',
+    lengthLabel: '9.8 KM · 2 LAPS',
+    difficultyAr: 'بطولة احترافية',
+    defaultLaps: 2,
+    biomeBadgeAr: '🏁 حلبة فورمولا',
+    skyTop: 0x1e5bb8,
+    skyHorizon: 0xfef3c7,
+    fogColor: 0xe2d9c8,
+    terrainColor: 0x8b7e6a,
+    cliffColor: 0x78716c,
+    waterColor: 0x0e7490,
+    accentRamp: 0xf59e0b
+  },
+  {
+    id: 'alpine_snow_pass',
+    nameAr: 'قمم الألب الثلجية',
+    nameEn: 'Swiss Alpine Glacier Pass',
+    subtitleAr: 'ممر جليدي شاهق (4 حارات ممهدة) وسط القمم الثلجية البيضاء وبحيرة الجليد الأزرق وجسر الضباب',
+    lengthLabel: '9.8 KM',
+    difficultyAr: 'تقني · ثلجي',
+    defaultLaps: 1,
+    biomeBadgeAr: '❄️ قمم ثلجية',
+    skyTop: 0x2563eb,
+    skyHorizon: 0xeef6ff,
+    fogColor: 0xdceafe,
+    terrainColor: 0xe2ecf8,
+    cliffColor: 0x64748b,
+    waterColor: 0x0369a1,
+    accentRamp: 0x38bdf8
+  },
+  {
     id: 'red_rock_volcano',
-    nameAr: 'حافة الصخور الحمراء',
-    nameEn: 'Red Rock Ridge',
-    subtitleAr: 'منعطفات جبلية مائلة بين صخور الوادي الأحمر وجسور حجرية مرتفعة ونفق صخري سريع',
-    lengthLabel: '3.8 KM',
-    difficultyAr: 'سريع',
+    nameAr: 'صحراء الصخور الحمراء',
+    nameEn: 'Red Rock Grand Mesa',
+    subtitleAr: 'طريق صحراوي ملحمي طويل (4 حارات) بين هضاب الحجر الرملي الأحمر وجسور الوادي السحيق',
+    lengthLabel: '9.6 KM',
+    difficultyAr: 'سريع · صحراوي',
+    defaultLaps: 1,
+    biomeBadgeAr: '🏜️ وادي الصحراء',
     skyTop: 0x2563eb,
     skyHorizon: 0xfde6c4,
     fogColor: 0xe8cfb4,
@@ -719,11 +782,13 @@ export const TRACKS: TrackDef[] = [
   },
   {
     id: 'pacific_horizon',
-    nameAr: 'ساحل هورايزون السريع',
-    nameEn: 'Pacific Coast Skyway',
-    subtitleAr: 'طريق ساحلي مفتوح على حافة المحيط بمنعطفات مائلة وأسفلت رطب برذاذ البحر حتى خط النهاية',
-    lengthLabel: '3.5 KM',
-    difficultyAr: 'ممتاز للمبتدئين',
+    nameAr: 'ساحل المحيط الذهبي',
+    nameEn: 'Pacific Riviera Expressway',
+    subtitleAr: 'أوتوستراد ساحلي مفتوح (4 حارات واسعة 26م) على امتداد المحيط بمنعطفات انسيابية طويلة',
+    lengthLabel: '9.4 KM',
+    difficultyAr: 'انسيابي · ساحلي',
+    defaultLaps: 1,
+    biomeBadgeAr: '🌊 ساحل المحيط',
     skyTop: 0x1d7ed8,
     skyHorizon: 0xcfe8fb,
     fogColor: 0xc4ddf0,

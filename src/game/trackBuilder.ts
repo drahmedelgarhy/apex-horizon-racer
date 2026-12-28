@@ -81,22 +81,25 @@ export interface BuiltTrack {
 // ---------------------------------------------------------------------------
 
 const SAMPLE_STEP = 4.0;
-const SHOULDER_WIDTH_ROAD = 4.6;
-const SHOULDER_WIDTH_TUNNEL = 2.4;
-const KERB_CURVATURE_THRESHOLD = 0.0022;
-const CHEVRON_CURVATURE_THRESHOLD = 0.0025;
+const SHOULDER_WIDTH_ROAD = 5.0;
+const SHOULDER_WIDTH_TUNNEL = 2.6;
+const KERB_CURVATURE_THRESHOLD = 0.0019;
+const CHEVRON_CURVATURE_THRESHOLD = 0.0022;
 const OCEAN_LEVEL_Y = -11.5;
 const SUN_DIR_DEFAULT = new THREE.Vector3(0.48, 0.44, -0.76).normalize();
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
-// Road cross-section crown profile (millimeter-calibrated so driving lanes sit at y = 0.000m)
+// Road cross-section crown profile (millimeter-calibrated so 4 driving lanes sit at y = 0.000m)
 const CROWN_U: readonly number[] = [0.0, 0.25, 0.5, 0.75, 1.0];
-const CROWN_Y: readonly number[] = [-0.024, -0.002, 0.008, -0.002, -0.024];
+const CROWN_Y: readonly number[] = [-0.026, -0.002, 0.009, -0.002, -0.026];
 
 interface TrackLayoutConfig {
   finishS: number;
   totalLength: number;
   isClosedLoop?: boolean;
+  baseWidth: number;
+  skywayWidth: number;
+  paddockWidth: number;
   tunnelRange: [number, number];
   skywayRange: [number, number];
   wetRange: [number, number];
@@ -113,6 +116,7 @@ interface TrackLayoutConfig {
   tunnelLabel: string;
   viaductLabel: string;
   wetLabel: string;
+  worldEvents: WorldEventsSpec;
 }
 
 function envSmooth(s: number, a: number, b: number, c: number, d: number): number {
@@ -123,155 +127,297 @@ function envSmooth(s: number, a: number, b: number, c: number, d: number): numbe
 
 const TRACK_LAYOUTS: Record<TrackId, TrackLayoutConfig> = {
   sierra_canyon: {
-    finishS: 3588,
-    totalLength: 3640,
+    finishS: 5330,
+    totalLength: 5386,
     isClosedLoop: true,
-    tunnelRange: [1420, 1640],
-    skywayRange: [1680, 2520],
-    wetRange: [3040, 3320],
-    wetVisualFade: 32,
+    baseWidth: 25.0,
+    skywayWidth: 26.5,
+    paddockWidth: 28.0,
+    tunnelRange: [2100, 2430],
+    skywayRange: [2490, 3730],
+    wetRange: [4495, 4910],
+    wetVisualFade: 38,
     boostZones: [
-      [1760, 1825],
-      [2080, 2150],
-      [2390, 2460],
-      [3340, 3400]
+      [1150, 1235],
+      [2600, 2690],
+      [3110, 3200],
+      [3540, 3630],
+      [4950, 5035]
     ],
     dividerStyle: 'double_yellow',
     treeTint: 0x2d5e37,
     treeSSS: 0xa7d96c,
     coastSide: -1,
-    viaductElev: 25.0,
-    tunnelElev: 22.0,
-    headingFn: (s: number) => {
-      const mtnEnv = envSmooth(s, 110, 280, 1340, 1520);
-      const galEnv = envSmooth(s, 1360, 1500, 1620, 1740);
-      const viaEnv = envSmooth(s, 1650, 1820, 2540, 2700);
-      const coastEnv = envSmooth(s, 2660, 2820, 3280, 3440);
-      const mtnYaw = Math.sin(s * 0.0085) * 0.42 + Math.sin(s * 0.0175) * 0.16;
-      const galYaw = Math.sin((s - 1440) * 0.0065) * 0.14;
-      const viaYaw = Math.sin((s - 1680) * 0.0038) * 0.20;
-      const coastYaw = Math.sin((s - 2680) * 0.0095) * 0.34 - Math.sin((s - 2680) * 0.019) * 0.12;
-      return mtnYaw * mtnEnv + galYaw * galEnv + viaYaw * viaEnv + coastYaw * coastEnv;
-    },
-    elevationFn: (s: number, cfg: TrackLayoutConfig) => {
-      const climb = THREE.MathUtils.smoothstep(s, 110, 740) * cfg.tunnelElev;
-      const ridge = envSmooth(s, 240, 560, 1180, 1440) * (Math.sin(s * 0.0068) * 4.5 + Math.cos(s * 0.0115) * 2.1);
-      const viaRise = THREE.MathUtils.smoothstep(s, 1560, 1860) * (cfg.viaductElev - cfg.tunnelElev);
-      const viaArch = envSmooth(s, 1720, 2180, 2180, 2640) * 3.8;
-      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 2660, 3360);
-      const base = (climb + viaRise) * descend + ridge + viaArch;
-      // Guarantee flat start paddock & finish boulevard
-      const endFlat = envSmooth(s, 90, 160, cfg.finishS - 240, cfg.finishS - 180);
-      return base * Math.min(1, endFlat + 0.00001) * (s < 110 || s > cfg.finishS - 190 ? 0 : 1) +
-        (s >= 110 && s < 160 ? base * THREE.MathUtils.smoothstep(s, 110, 160) : 0);
-    },
+    viaductElev: 28.0,
+    tunnelElev: 23.0,
+    headingFn: () => 0,
+    elevationFn: () => 0,
     tunnelLabel: 'SIERRA GALLERY',
     viaductLabel: 'COASTAL VIADUCT',
-    wetLabel: 'SEA SPRAY ZONE'
+    wetLabel: 'SEA SPRAY ZONE',
+    worldEvents: {
+      speedTrapS: 1420,
+      speedTrapTargetKmh: 230,
+      driftZoneStartS: 3820,
+      driftZoneEndS: 4440
+    }
+  },
+  tokyo_neon_bay: {
+    finishS: 10400,
+    totalLength: 10680,
+    baseWidth: 26.5,
+    skywayWidth: 27.5,
+    paddockWidth: 28.5,
+    tunnelRange: [3600, 4150],
+    skywayRange: [4400, 7200],
+    wetRange: [7950, 8880],
+    wetVisualFade: 42,
+    boostZones: [
+      [1450, 1545],
+      [3100, 3195],
+      [4850, 4950],
+      [6150, 6250],
+      [9380, 9480]
+    ],
+    dividerStyle: 'amber_dash',
+    treeTint: 0x2b5948,
+    treeSSS: 0x7dd3fc,
+    coastSide: -1,
+    viaductElev: 26.0,
+    tunnelElev: 18.0,
+    headingFn: (s: number) => {
+      const cityEnv = envSmooth(s, 140, 380, 3420, 3620);
+      const tunEnv = envSmooth(s, 3550, 3720, 4050, 4220);
+      const bayEnv = envSmooth(s, 4340, 4620, 7000, 7260);
+      const dockEnv = envSmooth(s, 7240, 7520, 9850, 10120);
+      const cityYaw = Math.sin(s * 0.0034) * 0.38 + Math.sin(s * 0.0088) * 0.16;
+      const tunYaw = Math.sin((s - 3600) * 0.0042) * 0.12;
+      const bayYaw = -Math.sin((s - 4400) * 0.0022) * 0.28 + Math.sin((s - 4400) * 0.0055) * 0.09;
+      const dockYaw = Math.sin((s - 7300) * 0.0048) * 0.40 - Math.cos((s - 7300) * 0.0096) * 0.14;
+      return cityYaw * cityEnv + tunYaw * tunEnv + bayYaw * bayEnv + dockYaw * dockEnv;
+    },
+    elevationFn: (s: number, cfg: TrackLayoutConfig) => {
+      const rampUp = THREE.MathUtils.smoothstep(s, 180, 1650) * cfg.tunnelElev;
+      const overpass = envSmooth(s, 600, 1200, 2900, 3450) * (Math.sin(s * 0.0038) * 4.2);
+      const bayRise = THREE.MathUtils.smoothstep(s, 4120, 4680) * (cfg.viaductElev - cfg.tunnelElev);
+      const baySpanArch = envSmooth(s, 4600, 5800, 5800, 7050) * 6.5;
+      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 7180, 9150);
+      const base = (rampUp + bayRise) * descend + overpass + baySpanArch;
+      const flatEnv = envSmooth(s, 115, 220, cfg.finishS - 340, cfg.finishS - 210);
+      return base * flatEnv;
+    },
+    tunnelLabel: 'TOKYO HARBOR TUNNEL',
+    viaductLabel: 'RAINBOW BAY SKYWAY',
+    wetLabel: 'BAYSIDE MIST EXPRESS',
+    worldEvents: {
+      speedTrapS: 2650,
+      speedTrapTargetKmh: 255,
+      driftZoneStartS: 7340,
+      driftZoneEndS: 7900
+    }
+  },
+  yas_grand_circuit: {
+    finishS: 5650,
+    totalLength: 5710,
+    isClosedLoop: true,
+    baseWidth: 27.0,
+    skywayWidth: 27.5,
+    paddockWidth: 28.5,
+    tunnelRange: [2220, 2520],
+    skywayRange: [2620, 3840],
+    wetRange: [4640, 4980],
+    wetVisualFade: 36,
+    boostZones: [
+      [980, 1075],
+      [2760, 2855],
+      [3340, 3435],
+      [5080, 5175]
+    ],
+    dividerStyle: 'amber_dash',
+    treeTint: 0x3b6e4c,
+    treeSSS: 0xa7f3d0,
+    coastSide: -1,
+    viaductElev: 22.0,
+    tunnelElev: 16.0,
+    headingFn: () => 0,
+    elevationFn: () => 0,
+    tunnelLabel: 'MARINA HOTEL UNDERPASS',
+    viaductLabel: 'YAS BAY GRAND BRIDGE',
+    wetLabel: 'FOUNTAIN PROMENADE',
+    worldEvents: {
+      speedTrapS: 1480,
+      speedTrapTargetKmh: 250,
+      driftZoneStartS: 3940,
+      driftZoneEndS: 4540
+    }
+  },
+  alpine_snow_pass: {
+    finishS: 9800,
+    totalLength: 10080,
+    baseWidth: 24.5,
+    skywayWidth: 26.0,
+    paddockWidth: 27.5,
+    tunnelRange: [3750, 4220],
+    skywayRange: [4450, 6750],
+    wetRange: [7650, 8450],
+    wetVisualFade: 40,
+    boostZones: [
+      [1600, 1690],
+      [3300, 3390],
+      [5100, 5195],
+      [6350, 6445],
+      [8950, 9045]
+    ],
+    dividerStyle: 'double_yellow',
+    treeTint: 0xdbeafe,
+    treeSSS: 0xe0f2fe,
+    coastSide: -1,
+    viaductElev: 34.0,
+    tunnelElev: 28.0,
+    headingFn: (s: number) => {
+      const mtnEnv = envSmooth(s, 130, 340, 3550, 3760);
+      const galEnv = envSmooth(s, 3680, 3840, 4120, 4280);
+      const viaEnv = envSmooth(s, 4390, 4640, 6560, 6810);
+      const valleyEnv = envSmooth(s, 6780, 7060, 9260, 9540);
+      const mtnYaw = Math.sin(s * 0.0044) * 0.44 + Math.cos((s - 180) * 0.0096) * 0.17;
+      const galYaw = Math.sin((s - 3750) * 0.0048) * 0.13;
+      const viaYaw = Math.sin((s - 4450) * 0.0026) * 0.24;
+      const valleyYaw = -Math.sin((s - 6800) * 0.0052) * 0.38 + Math.sin((s - 6800) * 0.011) * 0.14;
+      return mtnYaw * mtnEnv + galYaw * galEnv + viaYaw * viaEnv + valleyYaw * valleyEnv;
+    },
+    elevationFn: (s: number, cfg: TrackLayoutConfig) => {
+      const climb = THREE.MathUtils.smoothstep(s, 140, 2100) * cfg.tunnelElev;
+      const alpineSwitch =
+        envSmooth(s, 420, 900, 3150, 3620) * (Math.sin(s * 0.0045) * 6.2 + Math.cos(s * 0.009) * 2.4);
+      const viaRise = THREE.MathUtils.smoothstep(s, 4180, 4680) * (cfg.viaductElev - cfg.tunnelElev);
+      const viaArch = envSmooth(s, 4650, 5600, 5600, 6650) * 5.2;
+      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 6760, 9050);
+      const base = (climb + viaRise) * descend + alpineSwitch + viaArch;
+      const flatEnv = envSmooth(s, 110, 210, cfg.finishS - 320, cfg.finishS - 200);
+      return base * flatEnv;
+    },
+    tunnelLabel: 'GLACIER SNOW GALLERY',
+    viaductLabel: 'ALPS SUMMIT VIADUCT',
+    wetLabel: 'GLACIAL MELT CROSSING',
+    worldEvents: {
+      speedTrapS: 2420,
+      speedTrapTargetKmh: 235,
+      driftZoneStartS: 6900,
+      driftZoneEndS: 7560
+    }
   },
   red_rock_volcano: {
-    finishS: 3800,
-    totalLength: 4040,
-    tunnelRange: [1520, 1760],
-    skywayRange: [1760, 2760],
-    wetRange: [3000, 3320],
-    wetVisualFade: 32,
+    finishS: 9600,
+    totalLength: 9880,
+    baseWidth: 25.0,
+    skywayWidth: 26.5,
+    paddockWidth: 28.0,
+    tunnelRange: [3650, 4120],
+    skywayRange: [4320, 6720],
+    wetRange: [7550, 8280],
+    wetVisualFade: 38,
     boostZones: [
-      [1840, 1905],
-      [2200, 2270],
-      [2560, 2630],
-      [3520, 3580]
+      [1550, 1640],
+      [3200, 3290],
+      [4850, 4945],
+      [6200, 6295],
+      [8850, 8945]
     ],
     dividerStyle: 'amber_dash',
     treeTint: 0x456036,
     treeSSS: 0xb9cf68,
     coastSide: -1,
-    viaductElev: 28.0,
-    tunnelElev: 23.0,
+    viaductElev: 30.0,
+    tunnelElev: 24.0,
     headingFn: (s: number) => {
-      const mtnEnv = envSmooth(s, 110, 270, 1420, 1600);
-      const galEnv = envSmooth(s, 1440, 1580, 1700, 1820);
-      const viaEnv = envSmooth(s, 1740, 1900, 2620, 2780);
-      const coastEnv = envSmooth(s, 2740, 2900, 3480, 3640);
-      const mtnYaw = Math.sin(s * 0.0092) * 0.46 + Math.cos((s - 120) * 0.0165) * 0.16;
-      const galYaw = -Math.sin((s - 1520) * 0.0062) * 0.12;
-      const viaYaw = Math.sin((s - 1760) * 0.0036) * 0.22;
-      const coastYaw = Math.sin((s - 2760) * 0.0098) * 0.36 + Math.sin((s - 2760) * 0.018) * 0.13;
+      const mtnEnv = envSmooth(s, 125, 320, 3460, 3680);
+      const galEnv = envSmooth(s, 3580, 3740, 4020, 4180);
+      const viaEnv = envSmooth(s, 4280, 4540, 6520, 6780);
+      const coastEnv = envSmooth(s, 6740, 7020, 9050, 9320);
+      const mtnYaw = Math.sin(s * 0.0046) * 0.45 + Math.cos((s - 150) * 0.0098) * 0.16;
+      const galYaw = -Math.sin((s - 3650) * 0.0048) * 0.12;
+      const viaYaw = Math.sin((s - 4320) * 0.0024) * 0.23;
+      const coastYaw = Math.sin((s - 6760) * 0.0054) * 0.37 + Math.sin((s - 6760) * 0.0112) * 0.13;
       return mtnYaw * mtnEnv + galYaw * galEnv + viaYaw * viaEnv + coastYaw * coastEnv;
     },
     elevationFn: (s: number, cfg: TrackLayoutConfig) => {
-      const climb = THREE.MathUtils.smoothstep(s, 115, 760) * cfg.tunnelElev;
+      const climb = THREE.MathUtils.smoothstep(s, 135, 1950) * cfg.tunnelElev;
       const rollercoaster =
-        envSmooth(s, 250, 560, 1280, 1520) * (Math.sin(s * 0.0085) * 4.4 + Math.cos(s * 0.015) * 1.7);
-      const viaRise = THREE.MathUtils.smoothstep(s, 1660, 1940) * (cfg.viaductElev - cfg.tunnelElev);
-      const viaArch = envSmooth(s, 1800, 2260, 2260, 2720) * 4.5;
-      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 2750, 3510);
+        envSmooth(s, 380, 820, 3120, 3560) * (Math.sin(s * 0.0052) * 5.2 + Math.cos(s * 0.0105) * 1.9);
+      const viaRise = THREE.MathUtils.smoothstep(s, 4080, 4580) * (cfg.viaductElev - cfg.tunnelElev);
+      const viaArch = envSmooth(s, 4550, 5520, 5520, 6550) * 4.8;
+      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 6720, 8880);
       const base = (climb + viaRise) * descend + rollercoaster + viaArch;
-      const flatEnv = envSmooth(s, 105, 190, cfg.finishS - 290, cfg.finishS - 190);
+      const flatEnv = envSmooth(s, 110, 210, cfg.finishS - 320, cfg.finishS - 200);
       return base * flatEnv;
     },
     tunnelLabel: 'RED ROCK ARCH',
     viaductLabel: 'CANYON SKYWAY',
-    wetLabel: 'OASIS CROSSING'
+    wetLabel: 'OASIS CROSSING',
+    worldEvents: {
+      speedTrapS: 2360,
+      speedTrapTargetKmh: 242,
+      driftZoneStartS: 6860,
+      driftZoneEndS: 7490
+    }
   },
   pacific_horizon: {
-    finishS: 3500,
-    totalLength: 3740,
-    tunnelRange: [1220, 1450],
-    skywayRange: [1450, 2500],
-    wetRange: [2620, 3080],
-    wetVisualFade: 34,
+    finishS: 9400,
+    totalLength: 9680,
+    baseWidth: 26.0,
+    skywayWidth: 27.0,
+    paddockWidth: 28.5,
+    tunnelRange: [3400, 3850],
+    skywayRange: [4050, 6650],
+    wetRange: [7420, 8260],
+    wetVisualFade: 40,
     boostZones: [
-      [1540, 1605],
-      [1900, 1970],
-      [2260, 2325],
-      [3220, 3280]
+      [1480, 1570],
+      [2980, 3070],
+      [4680, 4775],
+      [6050, 6145],
+      [8750, 8845]
     ],
     dividerStyle: 'double_yellow',
     treeTint: 0x35643c,
     treeSSS: 0xa0d672,
     coastSide: -1,
-    viaductElev: 24.0,
-    tunnelElev: 19.0,
+    viaductElev: 26.0,
+    tunnelElev: 20.0,
     headingFn: (s: number) => {
-      const mtnEnv = envSmooth(s, 105, 250, 1140, 1300);
-      const galEnv = envSmooth(s, 1160, 1280, 1390, 1510);
-      const viaEnv = envSmooth(s, 1430, 1600, 2360, 2520);
-      const coastEnv = envSmooth(s, 2480, 2650, 3180, 3340);
-      const mtnYaw = Math.sin(s * 0.0082) * 0.36 + Math.sin(s * 0.015) * 0.14;
-      const galYaw = Math.sin((s - 1220) * 0.007) * 0.13;
-      const viaYaw = -Math.sin((s - 1450) * 0.0038) * 0.21;
-      const coastYaw = Math.sin((s - 2500) * 0.009) * 0.32 + Math.cos((s - 2500) * 0.017) * 0.10;
+      const mtnEnv = envSmooth(s, 120, 310, 3220, 3440);
+      const galEnv = envSmooth(s, 3340, 3490, 3760, 3920);
+      const viaEnv = envSmooth(s, 4000, 4280, 6440, 6700);
+      const coastEnv = envSmooth(s, 6680, 6950, 8850, 9120);
+      const mtnYaw = Math.sin(s * 0.0042) * 0.37 + Math.sin(s * 0.0086) * 0.14;
+      const galYaw = Math.sin((s - 3400) * 0.005) * 0.13;
+      const viaYaw = -Math.sin((s - 4050) * 0.0022) * 0.22;
+      const coastYaw = Math.sin((s - 6700) * 0.005) * 0.34 + Math.cos((s - 6700) * 0.0102) * 0.11;
       return mtnYaw * mtnEnv + galYaw * galEnv + viaYaw * viaEnv + coastYaw * coastEnv;
     },
     elevationFn: (s: number, cfg: TrackLayoutConfig) => {
-      const climb = THREE.MathUtils.smoothstep(s, 105, 680) * cfg.tunnelElev;
-      const bluff = envSmooth(s, 220, 480, 1000, 1220) * (Math.sin(s * 0.0072) * 3.8);
-      const viaRise = THREE.MathUtils.smoothstep(s, 1380, 1660) * (cfg.viaductElev - cfg.tunnelElev);
-      const viaArch = envSmooth(s, 1500, 1980, 1980, 2460) * 3.6;
-      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 2490, 3220);
+      const climb = THREE.MathUtils.smoothstep(s, 125, 1800) * cfg.tunnelElev;
+      const bluff = envSmooth(s, 350, 760, 2900, 3320) * (Math.sin(s * 0.0048) * 4.2);
+      const viaRise = THREE.MathUtils.smoothstep(s, 3820, 4300) * (cfg.viaductElev - cfg.tunnelElev);
+      const viaArch = envSmooth(s, 4300, 5350, 5350, 6400) * 4.2;
+      const descend = 1.0 - THREE.MathUtils.smoothstep(s, 6640, 8720);
       const base = (climb + viaRise) * descend + bluff + viaArch;
-      const flatEnv = envSmooth(s, 100, 180, cfg.finishS - 270, cfg.finishS - 180);
+      const flatEnv = envSmooth(s, 110, 200, cfg.finishS - 310, cfg.finishS - 195);
       return base * flatEnv;
     },
     tunnelLabel: 'HEADLAND GALLERY',
     viaductLabel: 'PACIFIC VIADUCT',
-    wetLabel: 'COASTAL MIST'
+    wetLabel: 'COASTAL MIST',
+    worldEvents: {
+      speedTrapS: 2250,
+      speedTrapTargetKmh: 238,
+      driftZoneStartS: 6780,
+      driftZoneEndS: 7360
+    }
   }
 };
 
-// Clean elevation helper without sierra_canyon conditional doubling
-function evaluateElevation(cfg: TrackLayoutConfig, trackId: TrackId, s: number): number {
-  if (trackId === 'sierra_canyon') {
-    const climb = THREE.MathUtils.smoothstep(s, 110, 740) * cfg.tunnelElev;
-    const ridge = envSmooth(s, 240, 560, 1180, 1440) * (Math.sin(s * 0.0068) * 4.2 + Math.cos(s * 0.0115) * 1.9);
-    const viaRise = THREE.MathUtils.smoothstep(s, 1560, 1860) * (cfg.viaductElev - cfg.tunnelElev);
-    const viaArch = envSmooth(s, 1720, 2180, 2180, 2640) * 3.8;
-    const descend = 1.0 - THREE.MathUtils.smoothstep(s, 2660, 3360);
-    const base = (climb + viaRise) * descend + ridge + viaArch;
-    const flatEnv = envSmooth(s, 105, 190, cfg.finishS - 290, cfg.finishS - 190);
-    return base * flatEnv;
-  }
+function evaluateElevation(cfg: TrackLayoutConfig, _trackId: TrackId, s: number): number {
   return cfg.elevationFn(s, cfg);
 }
 
@@ -581,12 +727,12 @@ function applyRealWebPAsphaltShader(
         diffuseColor.rgb *= (0.85 + _macroA * 0.20 + (_macroB - 0.5) * 0.09);
         diffuseColor.rgb += vec3(_grit);
 
-        // Rich darker rubber-worn dual tire tracks in each driving lane
-        float _sway = sin(_rs * 0.032) * 0.011;
-        float _w1 = 1.0 - smoothstep(0.014, 0.072, abs(_ru - (0.205 + _sway)));
-        float _w2 = 1.0 - smoothstep(0.014, 0.072, abs(_ru - (0.335 + _sway)));
-        float _w3 = 1.0 - smoothstep(0.014, 0.072, abs(_ru - (0.665 + _sway)));
-        float _w4 = 1.0 - smoothstep(0.014, 0.072, abs(_ru - (0.795 + _sway)));
+        // Rich darker rubber-worn tire tracks centered in all 4 spacious racing lanes
+        float _sway = sin(_rs * 0.032) * 0.008;
+        float _w1 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.158 + _sway)));
+        float _w2 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.386 + _sway)));
+        float _w3 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.614 + _sway)));
+        float _w4 = 1.0 - smoothstep(0.012, 0.062, abs(_ru - (0.842 + _sway)));
         float _wear = max(max(_w1, _w2), max(_w3, _w4)) * (0.68 + 0.32 * _macroA);
         diffuseColor.rgb *= (1.0 - _wear * 0.22);
 
@@ -605,13 +751,17 @@ function applyRealWebPAsphaltShader(
         diffuseColor.rgb += vec3(0.085, 0.082, 0.076) * _sparkle;
 
         float _paintWear = 0.88 + 0.12 * _macroB;
-        float _aaU = max(fwidth(_ru), 0.0022);
+        float _aaU = max(fwidth(_ru), 0.0020);
+        float _subDash = step(0.14, fract(_rs / 14.0)) * (1.0 - step(0.54, fract(_rs / 14.0)));
+        float _subDist = min(abs(_ru - 0.272), abs(_ru - 0.728));
+        float _subMask = (1.0 - smoothstep(0.0048, 0.0048 + _aaU, _subDist)) * _subDash * _paintWear;
 
         ${isWet ? `
         float _pNoise = apexVNoise(vApexRoadWP.xz * 0.16 + 2.1) * 0.65 + apexVNoise(vApexRoadWP.xz * 0.42 - 4.7) * 0.35;
         float _damp = smoothstep(0.28, 0.48, _pNoise);
         float _puddle = smoothstep(0.49, 0.62, _pNoise);
         diffuseColor.rgb *= mix(0.68, 0.38, _puddle * 0.8 + _damp * 0.2);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.80, 0.86), _subMask * 0.55);
         ` : isSkyway ? `
         // Lighter sunlit polymer/concrete skyway deck + transverse steel expansion joints
         diffuseColor.rgb = diffuseColor.rgb * 1.32 + vec3(0.028, 0.034, 0.044);
@@ -619,34 +769,36 @@ function applyRealWebPAsphaltShader(
         float _joint = 1.0 - smoothstep(0.03, 0.12, _jDist);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.05, 0.062), _joint * 0.78);
 
-        float _eDist = min(abs(_ru - 0.048), abs(_ru - 0.952));
-        float _eMask = (1.0 - smoothstep(0.0085, 0.0085 + _aaU, _eDist)) * _paintWear;
+        float _eDist = min(abs(_ru - 0.045), abs(_ru - 0.955));
+        float _eMask = (1.0 - smoothstep(0.0068, 0.0068 + _aaU, _eDist)) * _paintWear;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.92), _eMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.90, 0.94), _subMask * 0.88);
 
         float _dash = step(0.18, fract(_rs / 12.0)) * (1.0 - step(0.66, fract(_rs / 12.0)));
-        float _cMask = (1.0 - smoothstep(0.0065, 0.0065 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.95), _cMask);
+        float _cMask = (1.0 - smoothstep(0.0056, 0.0056 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.72, 0.18), _cMask);
         ` : `
         // Subtle rumble shoulder indentations outside solid white edge lines
-        float _rDist = min(abs(_ru - 0.024), abs(_ru - 0.976));
-        float _rGroove = step(0.0, sin(_rs * 7.8)) * (1.0 - smoothstep(0.008, 0.014, _rDist));
+        float _rDist = min(abs(_ru - 0.022), abs(_ru - 0.978));
+        float _rGroove = step(0.0, sin(_rs * 7.8)) * (1.0 - smoothstep(0.007, 0.013, _rDist));
         diffuseColor.rgb *= (1.0 - _rGroove * 0.22);
 
-        // Crisp solid white shoulder edge stripes
-        float _eDist = min(abs(_ru - 0.052), abs(_ru - 0.948));
-        float _eMask = (1.0 - smoothstep(0.0085, 0.0085 + _aaU, _eDist)) * _paintWear;
+        // Crisp solid white shoulder edge stripes + 4-lane dashed white sub-lane dividers
+        float _eDist = min(abs(_ru - 0.045), abs(_ru - 0.955));
+        float _eMask = (1.0 - smoothstep(0.0068, 0.0068 + _aaU, _eDist)) * _paintWear;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.90), _eMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.90, 0.93), _subMask * 0.92);
 
         // Center divider lines (double yellow or dashed amber)
         ${isDoubleYellow ? `
         float _dMask = max(
-          1.0 - smoothstep(0.0055, 0.0055 + _aaU, abs(_ru - 0.486)),
-          1.0 - smoothstep(0.0055, 0.0055 + _aaU, abs(_ru - 0.514))
+          1.0 - smoothstep(0.0044, 0.0044 + _aaU, abs(_ru - 0.489)),
+          1.0 - smoothstep(0.0044, 0.0044 + _aaU, abs(_ru - 0.511))
         ) * _paintWear;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.58, 0.06), _dMask);
         ` : `
         float _dash = step(0.10, fract(_rs / 12.0)) * (1.0 - step(0.56, fract(_rs / 12.0)));
-        float _cMask = (1.0 - smoothstep(0.0068, 0.0068 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
+        float _cMask = (1.0 - smoothstep(0.0056, 0.0056 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.62, 0.08), _cMask);
         `}
         `}`
@@ -1090,34 +1242,63 @@ function makeSoftSmokeTexture(res: LocalResources): THREE.CanvasTexture {
 // Continuous C2 mountain-to-coast highway spline generation (ZERO gaps/loops!)
 // ---------------------------------------------------------------------------
 
-// Hand-crafted clockwise grand Mountain-to-Coast Circuit (~3,640m closed C2 Catmull-Rom loop)
+// Hand-crafted clockwise grand Mountain-to-Coast Circuit (~5,386m closed C2 Catmull-Rom loop; 2 Laps = 10.8 KM)
 const SIERRA_CLOSED_LOOP_POINTS: readonly THREE.Vector3[] = [
   // Dead-straight Start/Finish Paddock Boulevard heading -Z along x = 0 (y = 0)
-  new THREE.Vector3(0, 0, 165),
-  new THREE.Vector3(0, 0, 80),
+  new THREE.Vector3(0, 0, 244),
+  new THREE.Vector3(0, 0, 118),
   new THREE.Vector3(0, 0, 0),
-  new THREE.Vector3(0, 0, -90),
-  new THREE.Vector3(0, 0, -190),
+  new THREE.Vector3(0, 0, -133),
+  new THREE.Vector3(0, 0, -281),
   // Smooth sweeping climb North-East into Sierra Mountain canyon
-  new THREE.Vector3(58, 3.5, -352),
-  new THREE.Vector3(192, 9.5, -490),
-  new THREE.Vector3(356, 15.5, -546),
-  new THREE.Vector3(536, 19.5, -622),
-  new THREE.Vector3(730, 22.0, -626),
-  new THREE.Vector3(908, 22.5, -528),
-  // Speed trap ~960 -> Sierra Gallery rock tunnel (~1420..1640)
-  new THREE.Vector3(1030, 22.0, -358),
-  new THREE.Vector3(1092, 22.5, -168),
-  new THREE.Vector3(1098, 24.5, 25),
-  // Elevated Coastal Headland Viaduct (y = 24..28m, outer left faces open ocean!)
-  new THREE.Vector3(1042, 27.5, 222),
-  new THREE.Vector3(908, 28.0, 390),
-  new THREE.Vector3(708, 24.5, 488),
-  // Sweeping descent: Coastal Drift Zone (~2580..3000) & Sea Spray Zone (~3040..3320)
-  new THREE.Vector3(478, 16.0, 518),
-  new THREE.Vector3(258, 7.5, 482),
-  new THREE.Vector3(94, 2.0, 396),
-  new THREE.Vector3(15, 0.2, 272)
+  new THREE.Vector3(86, 4.0, -521),
+  new THREE.Vector3(284, 10.5, -725),
+  new THREE.Vector3(527, 17.0, -808),
+  new THREE.Vector3(793, 21.0, -920),
+  new THREE.Vector3(1080, 23.0, -926),
+  new THREE.Vector3(1344, 23.5, -781),
+  // Speed trap ~1420 -> Sierra Gallery rock tunnel (~2100..2430)
+  new THREE.Vector3(1524, 23.0, -530),
+  new THREE.Vector3(1616, 23.5, -249),
+  new THREE.Vector3(1625, 26.5, 37),
+  // Elevated Coastal Headland Viaduct (y = 26..30m, outer left faces open ocean!)
+  new THREE.Vector3(1542, 29.5, 329),
+  new THREE.Vector3(1344, 30.0, 577),
+  new THREE.Vector3(1048, 26.0, 722),
+  // Sweeping descent: Coastal Drift Zone (~3820..4440) & Sea Spray Zone (~4495..4910)
+  new THREE.Vector3(707, 17.0, 767),
+  new THREE.Vector3(382, 8.0, 713),
+  new THREE.Vector3(139, 2.2, 586),
+  new THREE.Vector3(22, 0.2, 403)
+];
+
+// Hand-crafted clockwise FIA Grand Prix & Marina Bay Circuit (~5,710m closed C2 Catmull-Rom loop; 2 Laps = 11.4 KM)
+const YAS_GRAND_CIRCUIT_POINTS: readonly THREE.Vector3[] = [
+  // Wide 520m flat main Grandstand DRS Straight heading -Z along x = 0 (y = 0)
+  new THREE.Vector3(0, 0, 240),
+  new THREE.Vector3(0, 0, 120),
+  new THREE.Vector3(0, 0, 0),
+  new THREE.Vector3(0, 0, -135),
+  new THREE.Vector3(0, 0, -280),
+  // Turn 1-3 High-Speed Esses & North Hairpin Climb
+  new THREE.Vector3(85, 2.5, -490),
+  new THREE.Vector3(280, 6.0, -640),
+  new THREE.Vector3(540, 9.5, -690),
+  // Back DRS Straight (Speed Trap ~1480) -> Marina Hotel Underpass (~2220..2520)
+  new THREE.Vector3(835, 12.5, -650),
+  new THREE.Vector3(1155, 15.0, -560),
+  new THREE.Vector3(1425, 16.5, -380),
+  new THREE.Vector3(1555, 19.0, -120),
+  // Yas Bay Grand Suspension Bridge (~2620..3840)
+  new THREE.Vector3(1565, 22.0, 165),
+  new THREE.Vector3(1445, 23.0, 435),
+  new THREE.Vector3(1200, 20.0, 645),
+  // Marina Technical Drift & Fountain Promenade Sector (~3940..4980)
+  new THREE.Vector3(895, 13.5, 745),
+  new THREE.Vector3(565, 7.5, 725),
+  new THREE.Vector3(278, 3.2, 612),
+  new THREE.Vector3(84, 0.8, 456),
+  new THREE.Vector3(14, 0.1, 346)
 ];
 
 const REAR_EXTENSION_LEN = 200.0;
@@ -1141,16 +1322,17 @@ function generateSamples(trackId: TrackId): {
   let stepLen = SAMPLE_STEP;
   let count = 0;
 
-  if (isClosedLoop && trackId === 'sierra_canyon') {
+  if (isClosedLoop) {
+    const loopPts = trackId === 'yas_grand_circuit' ? YAS_GRAND_CIRCUIT_POINTS : SIERRA_CLOSED_LOOP_POINTS;
     const curve = new THREE.CatmullRomCurve3(
-      SIERRA_CLOSED_LOOP_POINTS.map((p) => p.clone()),
+      loopPts.map((p) => p.clone()),
       true,
       'centripetal'
     );
     totalLength = curve.getLength();
     count = Math.round(totalLength / SAMPLE_STEP);
     stepLen = totalLength / count;
-    finishS = Math.round(totalLength - 52);
+    finishS = Math.round(totalLength - 56);
 
     // Align s = 0 precisely at (0, 0, 0) heading -Z along Start/Finish Paddock Boulevard
     let zeroU = 0;
@@ -1158,7 +1340,7 @@ function generateSamples(trackId: TrackId): {
     for (let i = 0; i < 4000; i++) {
       const u = i / 4000;
       const p = curve.getPointAt(u);
-      if (Math.abs(p.x) < 12 && Math.abs(p.z) < 12) {
+      if (Math.abs(p.x) < 16 && Math.abs(p.z) < 16) {
         const d = Math.hypot(p.x, p.z);
         if (d < bestD) {
           bestD = d;
@@ -1172,14 +1354,14 @@ function generateSamples(trackId: TrackId): {
       // Lock the Start/Finish Paddock Boulevard cleanly flat at y = 0.0m (zero spline dip!)
       const sApprox = i * stepLen;
       const nearPaddock =
-        Math.min(sApprox, totalLength - sApprox) < 165 && Math.abs(p.x) < 16;
+        Math.min(sApprox, totalLength - sApprox) < 210 && Math.abs(p.x) < 24;
       if (nearPaddock) {
         p.y = 0;
       } else {
         const blend = THREE.MathUtils.smoothstep(
           Math.min(sApprox, totalLength - sApprox),
-          145,
-          240
+          185,
+          300
         );
         p.y = Math.max(0, p.y) * blend;
       }
@@ -1267,25 +1449,31 @@ function generateSamples(trackId: TrackId): {
     const isSkyway = s >= skywayRange[0] && s <= skywayRange[1];
     const surface: TrackSample['surface'] = isSkyway ? 'skyway' : 'asphalt';
 
-    // Seamless smooth width transitions (16m mountain -> 17.5m bridge -> 18.0m paddock boulevard)
-    let width = 16.0;
+    // Seamless wide 4-lane highway transitions (24.5..27m base -> 26..27.5m bridge -> 27.5..28.5m paddock boulevard)
+    let width = cfg.baseWidth;
     if (isClosedLoop) {
       const distFromSeam = Math.min(s, totalLength - s);
-      const paddockBlend = 1.0 - THREE.MathUtils.smoothstep(distFromSeam, 120, 230);
-      const skyEnter = THREE.MathUtils.smoothstep(s, skywayRange[0] - 60, skywayRange[0]);
-      const skyExit = 1.0 - THREE.MathUtils.smoothstep(s, skywayRange[1], skywayRange[1] + 60);
+      const paddockBlend = 1.0 - THREE.MathUtils.smoothstep(distFromSeam, 140, 260);
+      const skyEnter = THREE.MathUtils.smoothstep(s, skywayRange[0] - 70, skywayRange[0]);
+      const skyExit = 1.0 - THREE.MathUtils.smoothstep(s, skywayRange[1], skywayRange[1] + 70);
       const skyBlend = skyEnter * skyExit;
-      width = THREE.MathUtils.lerp(16.0, 17.5, skyBlend);
-      width = THREE.MathUtils.lerp(width, 18.0, paddockBlend);
+      width = THREE.MathUtils.lerp(cfg.baseWidth, cfg.skywayWidth, skyBlend);
+      width = THREE.MathUtils.lerp(width, cfg.paddockWidth, paddockBlend);
     } else if (isSkyway) {
-      width = 17.5;
+      width = cfg.skywayWidth;
     } else if (s > skywayRange[1]) {
-      const fBlend = THREE.MathUtils.smoothstep(s, finishS - 360, finishS - 180);
-      const sBlend = THREE.MathUtils.smoothstep(s, skywayRange[1], skywayRange[1] + 60);
-      width = THREE.MathUtils.lerp(17.5, 16.5, sBlend);
-      width = THREE.MathUtils.lerp(width, 18.5, fBlend);
-    } else if (s > skywayRange[0] - 60) {
-      width = THREE.MathUtils.lerp(16.0, 17.5, THREE.MathUtils.smoothstep(s, skywayRange[0] - 60, skywayRange[0]));
+      const fBlend = THREE.MathUtils.smoothstep(s, finishS - 400, finishS - 200);
+      const sBlend = THREE.MathUtils.smoothstep(s, skywayRange[1], skywayRange[1] + 70);
+      width = THREE.MathUtils.lerp(cfg.skywayWidth, cfg.baseWidth + 0.5, sBlend);
+      width = THREE.MathUtils.lerp(width, cfg.paddockWidth, fBlend);
+    } else if (s > skywayRange[0] - 70) {
+      width = THREE.MathUtils.lerp(
+        cfg.baseWidth,
+        cfg.skywayWidth,
+        THREE.MathUtils.smoothstep(s, skywayRange[0] - 70, skywayRange[0])
+      );
+    } else if (s < 240) {
+      width = THREE.MathUtils.lerp(cfg.paddockWidth, cfg.baseWidth, THREE.MathUtils.smoothstep(s, 95, 240));
     }
 
     let shoulderWidth = isSkyway ? 0 : SHOULDER_WIDTH_ROAD;
@@ -1297,13 +1485,13 @@ function generateSamples(trackId: TrackId): {
     const bankEnv = isClosedLoop
       ? Math.min(
           1,
-          envSmooth(s, 150, 260, tunnelRange[0] - 40, tunnelRange[0] + 10) +
-            envSmooth(s, skywayRange[0] + 20, skywayRange[0] + 120, totalLength - 270, totalLength - 165)
+          envSmooth(s, 175, 290, tunnelRange[0] - 45, tunnelRange[0] + 10) +
+            envSmooth(s, skywayRange[0] + 20, skywayRange[0] + 130, totalLength - 290, totalLength - 180)
         )
       : Math.min(
           1,
-          envSmooth(s, 110, 220, tunnelRange[0] - 40, tunnelRange[0] + 10) +
-            envSmooth(s, skywayRange[0] + 20, skywayRange[0] + 120, finishS - 290, finishS - 190)
+          envSmooth(s, 130, 240, tunnelRange[0] - 45, tunnelRange[0] + 10) +
+            envSmooth(s, skywayRange[0] + 20, skywayRange[0] + 130, finishS - 320, finishS - 200)
         );
     const bankAngle = THREE.MathUtils.clamp(curvature * 5.2, -0.078, 0.078) * bankEnv;
 
@@ -1428,7 +1616,7 @@ function createTerrainHeightEvaluator(
   samples: TrackSample[],
   cfg: TrackLayoutConfig,
   trackId: TrackId,
-  safeTrenchR = 44.0
+  safeTrenchR = 56.0
 ) {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -1475,9 +1663,34 @@ function createTerrainHeightEvaluator(
     sizeZ: maxZ - minZ + marginZ * 2
   };
 
-  const trackSeed = trackId === 'sierra_canyon' ? 4337 : trackId === 'red_rock_volcano' ? 5171 : 6043;
-  const ridgeFreq = trackId === 'red_rock_volcano' ? 0.0029 : trackId === 'pacific_horizon' ? 0.0024 : 0.0026;
-  const spineScale = trackId === 'red_rock_volcano' ? 148 : trackId === 'pacific_horizon' ? 132 : 156;
+  const seedMap: Record<TrackId, number> = {
+    sierra_canyon: 4337,
+    red_rock_volcano: 5171,
+    pacific_horizon: 6043,
+    tokyo_neon_bay: 7129,
+    yas_grand_circuit: 7919,
+    alpine_snow_pass: 8831
+  };
+  const trackSeed = seedMap[trackId];
+  const isUrban = trackId === 'tokyo_neon_bay' || trackId === 'yas_grand_circuit';
+  const ridgeFreq =
+    trackId === 'red_rock_volcano'
+      ? 0.0029
+      : trackId === 'alpine_snow_pass'
+        ? 0.0025
+        : isUrban
+          ? 0.0018
+          : 0.0024;
+  const spineScale =
+    trackId === 'alpine_snow_pass'
+      ? 192
+      : trackId === 'red_rock_volcano'
+        ? 152
+        : trackId === 'pacific_horizon'
+          ? 132
+          : isUrban
+            ? 34
+            : 158;
 
   const evaluate = (
     x: number,
@@ -1513,50 +1726,45 @@ function createTerrainHeightEvaluator(
     const signedLat = (x - nearestX) * nearestRx + (z - nearestZ) * nearestRz;
     const towardOcean = signedLat * cfg.coastSide; // > 0 on ocean side
 
-    // Keep land solid right up to the bridge deck abutment (s = skyStart + 14..skyEnd - 14)
-    // and keep coastal drop-offs strictly outside roadDist > 26m so shoulders never float over water!
+    // Keep land solid right up to the bridge deck abutment and outside wide 4-lane shoulders (roadDist > 34m)
     const skyStart = cfg.skywayRange[0];
     const skyEnd = cfg.skywayRange[1];
-    const offRoadMask = THREE.MathUtils.smoothstep(roadDist, 26, 46);
-    const seaAlongViaduct = envSmooth(nearestS, skyStart + 14, skyStart + 68, skyEnd - 68, skyEnd - 14);
+    const offRoadMask = THREE.MathUtils.smoothstep(roadDist, 34, 56);
+    const seaAlongViaduct = envSmooth(nearestS, skyStart + 16, skyStart + 76, skyEnd - 76, skyEnd - 16);
     const seaBesideCoast = (cfg.isClosedLoop
-      ? envSmooth(nearestS, cfg.tunnelRange[0] - 80, skyStart - 40, cfg.wetRange[1] + 40, cfg.wetRange[1] + 190) *
-        THREE.MathUtils.smoothstep(towardOcean, 34, 145)
-      : THREE.MathUtils.smoothstep(nearestS, skyStart - 160, skyEnd + 80) *
-        THREE.MathUtils.smoothstep(towardOcean, 36, 155)) * offRoadMask;
+      ? envSmooth(nearestS, cfg.tunnelRange[0] - 90, skyStart - 45, cfg.wetRange[1] + 50, cfg.wetRange[1] + 220) *
+        THREE.MathUtils.smoothstep(towardOcean, 44, 155)
+      : THREE.MathUtils.smoothstep(nearestS, skyStart - 180, skyEnd + 90) *
+        THREE.MathUtils.smoothstep(towardOcean, 46, 165)) * offRoadMask;
     const seaBesideFinish = (cfg.isClosedLoop
       ? 0
-      : THREE.MathUtils.smoothstep(nearestS, cfg.finishS - 540, cfg.finishS - 180) *
-        THREE.MathUtils.smoothstep(towardOcean, 48, 175)) * offRoadMask;
+      : THREE.MathUtils.smoothstep(nearestS, cfg.finishS - 640, cfg.finishS - 210) *
+        THREE.MathUtils.smoothstep(towardOcean, 56, 185)) * offRoadMask;
     const coastMask = Math.max(seaAlongViaduct, seaBesideCoast, seaBesideFinish);
 
     const detailNoise = fbm2D(x * 0.015 + 7.2, z * 0.015 + 3.3, 3, 3371);
 
     // STRICT GUARANTEE: ZERO terrain vertex within SAFE_TRENCH_R of ANY road point can ever exceed roadY - 2.8m!
-    // (44m on Balanced/Quality brings sunlit cliffs right next to highway; 64m on Performance covers coarse quads.)
     const SAFE_TRENCH_R = safeTrenchR;
     let h = nearestY - 2.8;
     let gullyDepth = 0;
 
     const deepViaductSea =
       nearestSkyway &&
-      nearestS >= skyStart + 14 &&
-      nearestS <= skyEnd - 14 &&
-      roadDist < 190;
+      nearestS >= skyStart + 16 &&
+      nearestS <= skyEnd - 16 &&
+      roadDist < 210;
 
     if (deepViaductSea) {
-      // Deep open ocean seabed under coastal viaduct bridge piers
       h = -22.0 - detailNoise * 5.0;
     } else if (roadDist <= SAFE_TRENCH_R) {
       h = nearestY - 2.8 - coastMask * 16.0;
     } else {
-      const riseFactor = THREE.MathUtils.smoothstep(roadDist, SAFE_TRENCH_R, SAFE_TRENCH_R + 124);
-      // Keep dramatic canyon hills on the mountain side; open scenic sea views on coastal side
+      const riseFactor = THREE.MathUtils.smoothstep(roadDist, SAFE_TRENCH_R, SAFE_TRENCH_R + 132);
       const oceanSideSuppress = towardOcean > 0
-        ? 1.0 - THREE.MathUtils.smoothstep(nearestS, cfg.tunnelRange[0] - 280, cfg.tunnelRange[1] + 40) * 0.76
+        ? 1.0 - THREE.MathUtils.smoothstep(nearestS, cfg.tunnelRange[0] - 300, cfg.tunnelRange[1] + 50) * 0.78
         : 1.0;
 
-      // 1) Domain-warped ridged multifractal mountain spine (sharp alpine crests)
       const warpX = (fbm2D(x * 0.0022 + 3.1, z * 0.0022 + 8.7, 3, trackSeed + 41) - 0.5) * 145;
       const warpZ = (fbm2D(x * 0.0022 + 12.4, z * 0.0022 + 2.3, 3, trackSeed + 83) - 0.5) * 145;
       const mx = x + warpX;
@@ -1565,7 +1773,6 @@ function createTerrainHeightEvaluator(
       const spine = ridgedFbm2D(mx * ridgeFreq + 1.7, mz * ridgeFreq + 4.3, 5, trackSeed);
       const secondaryRidge = ridgedFbm2D(mx * (ridgeFreq * 2.2) + 9.2, mz * (ridgeFreq * 2.2) + 1.4, 4, trackSeed + 211);
 
-      // 2) Slope-aligned domain-warped hydraulic erosion gullies (V-shaped water ravines)
       const eps = 26.0;
       const spX = ridgedFbm2D((mx + eps) * ridgeFreq + 1.7, mz * ridgeFreq + 4.3, 2, trackSeed);
       const spZ = ridgedFbm2D(mx * ridgeFreq + 1.7, (mz + eps) * ridgeFreq + 4.3, 2, trackSeed);
@@ -1578,32 +1785,32 @@ function createTerrainHeightEvaluator(
       const g1 = Math.min(1.0, Math.abs(fbm2D(gwx, gwz, 3, trackSeed + 439) - 0.5) * 2.7);
       const g2 = Math.min(1.0, Math.abs(fbm2D(gwx * 1.92 + 7.1, gwz * 1.92 - 4.3, 2, trackSeed + 509) - 0.5) * 2.5);
       const gullyMask = THREE.MathUtils.clamp(g1 * 0.65 + g2 * 0.35, 0, 1);
-      const ravineCarve = 1.0 - Math.pow(gullyMask, 0.72);
+      const ravineCarve = isUrban ? 0.0 : 1.0 - Math.pow(gullyMask, 0.72);
       gullyDepth = ravineCarve;
 
-      // Carve ravines strongest along mid-upper mountain flanks
       const slopeMidMask = Math.sin(THREE.MathUtils.clamp(spine, 0.05, 0.95) * Math.PI);
-      const massHeight = Math.pow(spine, 1.08) * spineScale + secondaryRidge * 46.0;
+      const secAmp = isUrban ? 8.0 : 46.0;
+      const massHeight = Math.pow(spine, 1.08) * spineScale + secondaryRidge * secAmp;
       let carvedMass = massHeight - ravineCarve * (17.0 + slopeMidMask * 25.0);
 
-      // Subtle sandstone terrace benching for Red Rock canyon geology
       if (trackId === 'red_rock_volcano') {
         const strataStep = Math.sin(carvedMass * 0.21) * 2.6;
         carvedMass += strataStep * THREE.MathUtils.smoothstep(riseFactor, 0.22, 0.85);
       }
 
-      // 3) Thermal talus scree apron: soft debris fans where gullies exit steep rock faces
       const footMask =
         THREE.MathUtils.smoothstep(riseFactor, 0.0, 0.52) *
         (1.0 - THREE.MathUtils.smoothstep(riseFactor, 0.42, 0.92));
-      const talusApron = footMask * (9.0 + ravineCarve * 11.5 + Math.pow(detailNoise, 1.35) * 6.5);
+      const talusApron = isUrban
+        ? footMask * 3.5
+        : footMask * (9.0 + ravineCarve * 11.5 + Math.pow(detailNoise, 1.35) * 6.5);
 
-      // Concave valley-to-cliff transition rising dramatically above 58m for sunlit peaks
+      const concaveBase = isUrban ? 6.0 : 36.0;
       const concaveRise = riseFactor * (0.42 + 0.58 * riseFactor);
       const hillAmp =
-        (Math.max(0, concaveRise * 36.0 + Math.max(0, carvedMass) * riseFactor) +
+        (Math.max(0, concaveRise * concaveBase + Math.max(0, carvedMass) * riseFactor) +
           talusApron +
-          (detailNoise - 0.5) * 7.5 * riseFactor) *
+          (detailNoise - 0.5) * (isUrban ? 2.5 : 7.5) * riseFactor) *
         oceanSideSuppress;
 
       h = THREE.MathUtils.lerp(nearestY - 2.8, nearestY - 1.5 + hillAmp, riseFactor);
@@ -1870,11 +2077,11 @@ function buildEmbankmentRibbon(
   dryColor: THREE.Color,
   cliffColor: THREE.Color,
   material: THREE.Material,
-  safeTrenchR = 44.0
+  safeTrenchR = 56.0
 ): THREE.Group {
   const group = new THREE.Group();
   const runGeos: THREE.BufferGeometry[] = [];
-  const distSteps = safeTrenchR > 54 ? [0.0, 4.5, 13.0, 28.0, 50.0, 72.0] : [0.0, 4.0, 11.0, 22.0, 35.0, 49.0];
+  const distSteps = safeTrenchR > 64 ? [0.0, 4.5, 14.0, 30.0, 54.0, 78.0] : [0.0, 4.0, 12.0, 25.0, 41.0, 59.0];
   const ringLen = distSteps.length;
   let run: TrackSample[] = [];
   const tmpColor = new THREE.Color();
@@ -2849,14 +3056,15 @@ function buildCanyonGallery(
   castShadow: boolean
 ): Array<THREE.BufferGeometry> {
   const [tStart, tEnd] = cfg.tunnelRange;
-  const ceilingH = 9.0; // generous clearance well above chase camera!
+  const ceilingH = 9.2; // generous clearance well above chase camera!
   const wallSide: -1 | 1 = (cfg.coastSide * -1) as -1 | 1;
   const openSide: -1 | 1 = cfg.coastSide;
   const ledGeos: THREE.BufferGeometry[] = [];
 
   const isInTunnel = (s: TrackSample) => s.s >= tStart && s.s <= tEnd;
+  const slabHalfW = Math.max(cfg.baseWidth, cfg.skywayWidth, 25.0) * 0.5 + 3.85;
 
-  // Solid sculpted dark basalt-concrete ceiling slab (widened to ±12.6 to cover widening viaduct transition)
+  // Solid sculpted dark basalt-concrete ceiling slab dynamically spanning full 4-lane highway + walls
   group.add(
     buildProfileExtrusionRibbon(
       res,
@@ -2865,10 +3073,10 @@ function buildCanyonGallery(
       1,
       (s) => -s.width * 0.5,
       [
-        [-12.6, ceilingH + 1.25],
-        [12.6, ceilingH + 1.25],
-        [12.6, ceilingH],
-        [-12.6, ceilingH]
+        [-slabHalfW, ceilingH + 1.25],
+        [slabHalfW, ceilingH + 1.25],
+        [slabHalfW, ceilingH],
+        [-slabHalfW, ceilingH]
       ],
       basaltMat,
       0.08,
@@ -2913,7 +3121,7 @@ function buildCanyonGallery(
   const pillarSites = samples.filter((s, idx) => s.s >= tStart && s.s <= tEnd && idx % 3 === 0);
   if (pillarSites.length > 0) {
     const colGeo = trackGeo(res, new THREE.BoxGeometry(1.10, ceilingH + 0.25, 1.38));
-    const ribGeo = trackGeo(res, new THREE.BoxGeometry(23.6, 0.85, 1.18));
+    const ribGeo = trackGeo(res, new THREE.BoxGeometry(slabHalfW * 2.0 - 1.2, 0.85, 1.18));
     const lightBoxGeo = new THREE.BoxGeometry(0.32, 0.10, 7.6);
     const dummy = new THREE.Object3D();
     const basis = new THREE.Matrix4();
@@ -2948,8 +3156,8 @@ function buildCanyonGallery(
       dummy.updateMatrix();
       ribsInst.setMatrixAt(i, dummy.matrix);
 
-      // Twin parallel recessed ceiling champagne-amber LED strips merged into shared LED batch
-      for (const laneOff of [-4.2, 4.2]) {
+      // Quad parallel recessed ceiling champagne-amber LED strips aligned over all 4 lanes
+      for (const laneOff of [-7.6, -2.5, 2.5, 7.6]) {
         const lg = lightBoxGeo.clone();
         const lm = new THREE.Matrix4().compose(
           smp.pos.clone().addScaledVector(smp.right, laneOff).addScaledVector(smp.up, ceilingH - 0.62),
@@ -3185,8 +3393,8 @@ export function buildTrack(
   const balloonTex = makeBalloonTexture(res);
   const smokeTex = makeSoftSmokeTexture(res);
 
-  // Seamless UV tiling rates (exact integer wrap on closed-loop sierra_canyon = ZERO seam!)
-  const roadTileX = 3.0;
+  // Seamless UV tiling rates (exact integer wrap on closed-loop circuits = ZERO seam!)
+  const roadTileX = 4.0;
   const asphaltUvV = isClosedLoop ? Math.round(totalLength * 0.16) / totalLength : 0.16;
   const dirtUvV = isClosedLoop ? Math.round(totalLength * 0.15) / totalLength : 0.15;
   const railUvV = isClosedLoop ? Math.round(totalLength * 0.28) / totalLength : 0.28;
@@ -3746,10 +3954,16 @@ export function buildTrack(
   }
 
   // 7) Tightly Fitted Erosion-Sculpted Tri-Planar Terrain + Seamless Embankment Skirts + Subdivided Wave Ocean
-  const safeTrenchR = quality.preset === 'performance' ? 64.0 : 44.0;
+  const safeTrenchR = quality.preset === 'performance' ? 76.0 : 56.0;
   const { evaluate: evalTerrain, bounds } = createTerrainHeightEvaluator(visualSamples, cfg, trackId, safeTrenchR);
-  const segX = density < 0.7 ? 72 : 112;
-  const segZ = density < 0.7 ? 96 : 148;
+  const segX =
+    density < 0.7
+      ? Math.min(118, Math.max(72, Math.round(bounds.sizeX / 38)))
+      : Math.min(176, Math.max(112, Math.round(bounds.sizeX / 25)));
+  const segZ =
+    density < 0.7
+      ? Math.min(184, Math.max(96, Math.round(bounds.sizeZ / 44)))
+      : Math.min(272, Math.max(148, Math.round(bounds.sizeZ / 30)));
   const terrainGeo = trackGeo(res, new THREE.PlaneGeometry(bounds.sizeX, bounds.sizeZ, segX, segZ));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
@@ -3775,22 +3989,62 @@ export function buildTrack(
   terrainGeo.computeVertexNormals();
   const normAttr = terrainGeo.attributes.normal as THREE.BufferAttribute;
 
-  // Bright photographic biome tint multipliers calibrated for real WebP tri-planar rock & ground maps
+  // Bright photographic biome tint multipliers calibrated for all 6 distinct worlds
   const grassCol = new THREE.Color(
-    trackId === 'red_rock_volcano' ? 0xd8a888 : trackId === 'pacific_horizon' ? 0xb8c8a8 : 0xbfc2a2
+    trackId === 'alpine_snow_pass'
+      ? 0xe2edf8
+      : trackId === 'tokyo_neon_bay'
+        ? 0x6b7b8f
+        : trackId === 'yas_grand_circuit'
+          ? 0xd8c9ae
+          : trackId === 'red_rock_volcano'
+            ? 0xd8a888
+            : trackId === 'pacific_horizon'
+              ? 0xb8c8a8
+              : 0xbfc2a2
   );
   const cliffRockCol = new THREE.Color(
-    trackId === 'red_rock_volcano' ? 0xdc9878 : trackId === 'pacific_horizon' ? 0xcaccc8 : 0xd4cec6
+    trackId === 'alpine_snow_pass'
+      ? 0x64748b
+      : trackId === 'tokyo_neon_bay'
+        ? 0x526073
+        : trackId === 'yas_grand_circuit'
+          ? 0xcab99f
+          : trackId === 'red_rock_volcano'
+            ? 0xdc9878
+            : trackId === 'pacific_horizon'
+              ? 0xcaccc8
+              : 0xd4cec6
   );
   const dryCol = new THREE.Color(
-    trackId === 'red_rock_volcano' ? 0xe4be9e : trackId === 'pacific_horizon' ? 0xd6cdb8 : 0xd9cbb0
+    trackId === 'alpine_snow_pass'
+      ? 0xf4f8fd
+      : trackId === 'tokyo_neon_bay'
+        ? 0x7e8d9e
+        : trackId === 'yas_grand_circuit'
+          ? 0xe8dac2
+          : trackId === 'red_rock_volcano'
+            ? 0xe4be9e
+            : trackId === 'pacific_horizon'
+              ? 0xd6cdb8
+              : 0xd9cbb0
   );
-  const screeCol = dryCol.clone().lerp(cliffRockCol, 0.50);
+  const screeCol = dryCol.clone().lerp(cliffRockCol, trackId === 'alpine_snow_pass' ? 0.32 : 0.50);
   const peakCol = new THREE.Color(
-    trackId === 'red_rock_volcano' ? 0xf2dfc8 : trackId === 'pacific_horizon' ? 0xe8eae6 : 0xf2efe8
+    trackId === 'alpine_snow_pass'
+      ? 0xffffff
+      : trackId === 'tokyo_neon_bay'
+        ? 0x94a3b8
+        : trackId === 'yas_grand_circuit'
+          ? 0xf4ead8
+          : trackId === 'red_rock_volcano'
+            ? 0xf2dfc8
+            : trackId === 'pacific_horizon'
+              ? 0xe8eae6
+              : 0xf2efe8
   );
-  const sandCol = new THREE.Color(0xe6d6bc);
-  const wetTideCol = new THREE.Color(0x6c6860);
+  const sandCol = new THREE.Color(trackId === 'alpine_snow_pass' ? 0xdbeafe : 0xe6d6bc);
+  const wetTideCol = new THREE.Color(trackId === 'alpine_snow_pass' ? 0x475569 : 0x6c6860);
   const tempCol = new THREE.Color();
   const strataCol = new THREE.Color();
 
@@ -3803,7 +4057,6 @@ export function buildTrack(
     const roadDist = roadDists[i];
     const gully = gullyDepths[i];
 
-    // Base valley floor: subtle Mediterranean sage & dry ochre variation
     const macroPatch = fbm2D(xWorld * 0.011, zWorld * 0.011, 3, 2207);
     tempCol.copy(grassCol).lerp(dryCol, macroPatch * 0.56);
     if (roadDist < safeTrenchR + 24) {
@@ -3811,13 +4064,11 @@ export function buildTrack(
       tempCol.lerp(dryCol, vergeBlend * 0.72);
     }
 
-    // Moderate talus scree slopes
     const talusBlend = 1.0 - THREE.MathUtils.smoothstep(ny, 0.72, 0.87);
     if (talusBlend > 0.001) {
       tempCol.lerp(screeCol, talusBlend * 0.90);
     }
 
-    // Steep rock faces -> weathered geological rock tint
     const cliffBlend = 1.0 - THREE.MathUtils.smoothstep(ny, 0.56, 0.75);
     if (cliffBlend > 0.001) {
       const strataNoise = fbm2D(xWorld * 0.007 + 2.4, zWorld * 0.007 + 5.1, 2, 5113);
@@ -3826,18 +4077,18 @@ export function buildTrack(
       tempCol.lerp(strataCol, cliffBlend);
     }
 
-    // High alpine peaks -> sunlit pale limestone lightness
-    if (h > 46) {
-      const altBlend = THREE.MathUtils.smoothstep(h, 48, 92) * THREE.MathUtils.smoothstep(ny, 0.34, 0.74);
-      tempCol.lerp(peakCol, altBlend * 0.78);
+    const snowLine = trackId === 'alpine_snow_pass' ? 14 : 46;
+    if (h > snowLine) {
+      const altBlend =
+        THREE.MathUtils.smoothstep(h, snowLine + 2, snowLine + 44) *
+        THREE.MathUtils.smoothstep(ny, 0.34, 0.74);
+      tempCol.lerp(peakCol, altBlend * (trackId === 'alpine_snow_pass' ? 0.95 : 0.78));
     }
 
-    // Subtle cool shadow AO inside deep hydraulic erosion gullies
     if (gully > 0.05 && h > -2) {
       tempCol.multiplyScalar(1.0 - gully * 0.18);
     }
 
-    // Coastal shelves -> sunlit beach sand & dark wet tide stone
     if (coastMask > 0.25 && h < -2.0) {
       const sandBlend =
         THREE.MathUtils.smoothstep(coastMask, 0.25, 0.55) *
@@ -3859,9 +4110,9 @@ export function buildTrack(
     normalMap: realTex.mountainGroundNormal,
     normalScale: new THREE.Vector2(0.45, 0.45),
     roughnessMap: realTex.mountainGroundRough,
-    roughness: 1.0,
+    roughness: trackId === 'alpine_snow_pass' ? 0.82 : 1.0,
     metalness: 0.01,
-    envMapIntensity: 0.22
+    envMapIntensity: trackId === 'alpine_snow_pass' ? 0.36 : 0.22
   }));
   applyTriplanarTerrainShader(groundMat, realTex.cliffRockAlbedo, realTex.mountainGroundAlbedo, true);
   applyVolumetricHaze(groundMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
@@ -3989,12 +4240,7 @@ export function buildTrack(
   queueGantry(batcher, res, group, finishSample, 'FINISH', '#be185d', 0xf472b6, aluminumMat, darkSteelMat, castShadow);
 
   // World Event Landmarks (GDD Part 3.5): Speed Trap Radar Gate & Drift Zone Arches (STRICTLY on open road outside tunnel!)
-  const worldEvents: WorldEventsSpec = {
-    speedTrapS: trackId === 'red_rock_volcano' ? 920 : trackId === 'pacific_horizon' ? 860 : 960,
-    speedTrapTargetKmh: trackId === 'red_rock_volcano' ? 225 : trackId === 'pacific_horizon' ? 215 : 210,
-    driftZoneStartS: trackId === 'red_rock_volcano' ? 1060 : trackId === 'pacific_horizon' ? 2540 : 2580,
-    driftZoneEndS: trackId === 'red_rock_volcano' ? 1460 : trackId === 'pacific_horizon' ? 2940 : 3000
-  };
+  const worldEvents: WorldEventsSpec = cfg.worldEvents;
   const radarLedMat = trackMat(res, new THREE.MeshStandardMaterial({
     color: 0xbae6fd,
     emissive: 0x22d3ee,
@@ -4052,6 +4298,18 @@ export function buildTrack(
   const finTowerSmp = sampleAt(isClosedLoop ? finishS - 18 : finishS + 26);
   queueTimingTower(batcher, res, group, finTowerSmp, 1, finTowerSmp.width * 0.5 + 11.5, darkBasaltMat, darkSteelMat, aluminumMat, champagneGoldMat, glassMat, castShadow);
   queueGrandstand(batcher, sampleAt(isClosedLoop ? finishS - 20 : finishS + 18), -1, finTowerSmp.width * 0.5 + 10.6, 52, darkBasaltMat, darkSteelMat, aluminumMat, champagneGoldMat, seatMats, castShadow);
+
+  if (trackId === 'yas_grand_circuit') {
+    for (const [gsS, gsSide] of [
+      [880, 1],
+      [1640, 1],
+      [4160, 1],
+      [5180, -1]
+    ] as Array<[number, -1 | 1]>) {
+      const gsSmp = sampleAt(gsS);
+      queueGrandstand(batcher, gsSmp, gsSide, gsSmp.width * 0.5 + 11.2, 56, darkBasaltMat, darkSteelMat, aluminumMat, champagneGoldMat, seatMats, castShadow);
+    }
+  }
 
   // 10) Street Lamps along start paddock, rear approach, coastal viaduct & finish promenade
   const lampSites: Array<{ smp: TrackSample; side: -1 | 1 }> = [];
@@ -4179,9 +4437,23 @@ export function buildTrack(
   // Flush all batched static architecture meshes into minimal draw calls!
   batcher.flush(res, group);
 
+  const lenScale = THREE.MathUtils.clamp(totalLength / 4800, 1.0, 1.85);
+  const isUrbanSkyline = trackId === 'tokyo_neon_bay' || trackId === 'yas_grand_circuit';
+
   // 12) Fractured Angular Canyon Rock Crags & Roadside Boulders (REAL WebP cliff_rock PBR!)
   const cliffMat = trackMat(res, new THREE.MeshStandardMaterial({
-    color: trackId === 'red_rock_volcano' ? 0xdca482 : trackId === 'pacific_horizon' ? 0xd0d4d2 : 0xf2eee8,
+    color:
+      trackId === 'alpine_snow_pass'
+        ? 0x8b9bb0
+        : trackId === 'tokyo_neon_bay'
+          ? 0x64748b
+          : trackId === 'yas_grand_circuit'
+            ? 0xd6c7ae
+            : trackId === 'red_rock_volcano'
+              ? 0xdca482
+              : trackId === 'pacific_horizon'
+                ? 0xd0d4d2
+                : 0xf2eee8,
     map: realTex.cliffRockAlbedo,
     normalMap: realTex.cliffRockNormal,
     normalScale: new THREE.Vector2(0.88, 0.88),
@@ -4194,7 +4466,8 @@ export function buildTrack(
 
   const cragGeoA = buildFracturedRockGeometry(res, 1, 2, 0.78, 1.35);
   const cragGeoB = buildFracturedRockGeometry(res, 2, 1, 0.72, 1.20);
-  const cragCountTotal = Math.round(78 * density);
+  const cragMult = isUrbanSkyline ? 0.22 : lenScale;
+  const cragCountTotal = Math.round(78 * density * cragMult);
   const cragInstA = new THREE.InstancedMesh(cragGeoA, cliffMat, Math.max(1, Math.ceil(cragCountTotal * 0.52)));
   const cragInstB = new THREE.InstancedMesh(cragGeoB, cliffMat, Math.max(1, cragCountTotal - Math.ceil(cragCountTotal * 0.52)));
   const dummy = new THREE.Object3D();
@@ -4203,23 +4476,24 @@ export function buildTrack(
   let placedB = 0;
   const nearPaddock = (sPos: number) =>
     isClosedLoop
-      ? Math.min(Math.abs(sPos), Math.abs(totalLength - sPos)) < 115
-      : (sPos >= -5 && sPos < 105) || Math.abs(sPos - finishS) < 88;
+      ? Math.min(Math.abs(sPos), Math.abs(totalLength - sPos)) < 130
+      : (sPos >= -5 && sPos < 115) || Math.abs(sPos - finishS) < 96;
 
-  // Frame tunnel portals organically with grounded angular rock buttresses (strictly outside road!)
-  for (const ps of [cfg.tunnelRange[0], cfg.tunnelRange[1]]) {
-    const smp = sampleAt(ps);
-    const wallSide = (cfg.coastSide * -1) as -1 | 1;
-    const portalPos = smp.pos.clone().addScaledVector(smp.right, wallSide * (smp.width * 0.5 + 22));
-    const { h: terrY } = evalTerrain(portalPos.x, portalPos.z);
-    dummy.position.set(portalPos.x, Math.min(terrY, smp.pos.y + 2) - 3.2, portalPos.z);
-    dummy.scale.set(14, 12, 13);
-    dummy.rotation.set(0, ps * 0.01, 0);
-    dummy.updateMatrix();
-    if (placedA < cragInstA.count) cragInstA.setMatrixAt(placedA++, dummy.matrix);
+  // Frame tunnel portals organically with grounded angular rock buttresses on natural maps
+  if (!isUrbanSkyline) {
+    for (const ps of [cfg.tunnelRange[0], cfg.tunnelRange[1]]) {
+      const smp = sampleAt(ps);
+      const wallSide = (cfg.coastSide * -1) as -1 | 1;
+      const portalPos = smp.pos.clone().addScaledVector(smp.right, wallSide * (smp.width * 0.5 + 24));
+      const { h: terrY } = evalTerrain(portalPos.x, portalPos.z);
+      dummy.position.set(portalPos.x, Math.min(terrY, smp.pos.y + 2) - 3.2, portalPos.z);
+      dummy.scale.set(14, 12, 13);
+      dummy.rotation.set(0, ps * 0.01, 0);
+      dummy.updateMatrix();
+      if (placedA < cragInstA.count) cragInstA.setMatrixAt(placedA++, dummy.matrix);
+    }
   }
 
-  // Grounded cliff-foot rock outcrops & scree clusters (compact 6..13m, sunk -2.6m into gentle hillside bases so ZERO slabs ever overhang or float!)
   for (let i = 0; i < cragCountTotal * 3.5 && placedA + placedB < cragCountTotal; i++) {
     const r1 = seededHash2D(i, 1, 7703);
     const r2 = seededHash2D(i, 2, 7717);
@@ -4242,11 +4516,9 @@ export function buildTrack(
     const p = smp.pos.clone().addScaledVector(smp.right, side * dist);
     const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
     if (roadDist < smp.width * 0.5 + smp.shoulderWidth + 13) continue;
-    // Keep strictly on lower-to-mid foothill bases (never jutting out of vertical upper cliffs!)
     if (terrY < smp.pos.y - 1.5 || terrY > smp.pos.y + 11.0) continue;
     if (terrY < OCEAN_LEVEL_Y + 1.5 && side === cfg.coastSide) continue;
 
-    // Sample nearby terrain min height so rock base is buried completely even on a slope
     const { h: hN } = evalTerrain(p.x + 6, p.z);
     const { h: hS } = evalTerrain(p.x - 6, p.z);
     const { h: hE } = evalTerrain(p.x, p.z + 6);
@@ -4275,9 +4547,9 @@ export function buildTrack(
   cragInstB.instanceMatrix.needsUpdate = true;
   group.add(cragInstA, cragInstB);
 
-  // Roadside Sunlit Stratified Rock Ledge Layer framing curves tightly (+15m..+34m mountain-side, 1 single DC!)
+  // Roadside Sunlit Stratified Rock Ledge Layer framing curves tightly
   const ledgeGeo = buildStratifiedRockLedgeGeometry(res, 5, 0.62);
-  const ledgeCount = Math.round(74 * density);
+  const ledgeCount = Math.round(74 * density * (isUrbanSkyline ? 0.12 : lenScale));
   const ledgeInst = new THREE.InstancedMesh(ledgeGeo, cliffMat, Math.max(1, ledgeCount));
   let placedLedges = 0;
   for (let i = 0; i < ledgeCount * 3.2 && placedLedges < ledgeCount; i++) {
@@ -4301,13 +4573,12 @@ export function buildTrack(
     const sy = 4.6 + r3 * 5.8;
     const sz = 5.2 + r1 * 4.8;
     const rockFootprintR = Math.max(sx, sz) * 1.12;
-    const dist = Math.max(20.0 + r2 * 18.0, smp.width * 0.5 + 3.8 + rockFootprintR);
+    const dist = Math.max(24.0 + r2 * 18.0, smp.width * 0.5 + 4.4 + rockFootprintR);
     const p = smp.pos.clone().addScaledVector(smp.right, side * dist);
     const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
-    if (roadDist < smp.width * 0.5 + 3.8 + rockFootprintR) continue;
+    if (roadDist < smp.width * 0.5 + 4.4 + rockFootprintR) continue;
     if (terrY < OCEAN_LEVEL_Y + 4.5 || Math.abs(terrY - smp.pos.y) > 14.0) continue;
 
-    // 4-point min terrain sampling so ZERO wide stratified ledges ever float above a slope!
     const { h: hN } = evalTerrain(p.x + 5.5, p.z);
     const { h: hS } = evalTerrain(p.x - 5.5, p.z);
     const { h: hE } = evalTerrain(p.x, p.z + 5.5);
@@ -4326,9 +4597,9 @@ export function buildTrack(
   ledgeInst.instanceMatrix.needsUpdate = true;
   group.add(ledgeInst);
 
-  // Angular fractured roadside gravel rocks & boulders hugging outside-of-guardrail verge (+1.5..+12m beyond guardrail!)
+  // Angular fractured roadside gravel rocks & boulders hugging outside-of-guardrail verge
   const boulderGeo = buildFracturedRockGeometry(res, 3, 1, 0.54, 1.05);
-  const boulderCount = Math.round(165 * density);
+  const boulderCount = Math.round(165 * density * (isUrbanSkyline ? 0.18 : lenScale));
   const boulderInst = new THREE.InstancedMesh(boulderGeo, cliffMat, Math.max(1, boulderCount));
   let placedBoulders = 0;
   for (let i = 0; i < boulderCount * 3.0 && placedBoulders < boulderCount; i++) {
@@ -4346,15 +4617,15 @@ export function buildTrack(
     const smp = sampleVisualAt(sPos);
     if (smp.inTunnel || smp.surface === 'skyway') continue;
     const side = i % 2 === 0 ? 1 : -1;
-    const sc = 0.45 + r3 * 1.45; // 0.45..1.90m natural gravel verge rocks & boulders
+    const sc = 0.45 + r3 * 1.45;
     const boulderR = sc * (1.15 + r1 * 0.55) * 0.95;
-    const dist = Math.max(smp.width * 0.5 + 4.35 + r2 * 11.2, smp.width * 0.5 + 3.95 + boulderR);
+    const dist = Math.max(smp.width * 0.5 + 4.65 + r2 * 11.2, smp.width * 0.5 + 4.25 + boulderR);
     const p = smp.pos.clone().addScaledVector(smp.right, side * dist);
     const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
-    if (roadDist < smp.width * 0.5 + 3.95 + boulderR) continue;
+    if (roadDist < smp.width * 0.5 + 4.25 + boulderR) continue;
     if (terrY < OCEAN_LEVEL_Y + 3.2 || Math.abs(terrY - p.y) > 8.5) continue;
     const dOff = Math.max(0, dist - (smp.width * 0.5 + smp.shoulderWidth - 0.35));
-    const embSpan = safeTrenchR > 54 ? 72.0 : 49.0;
+    const embSpan = safeTrenchR > 64 ? 78.0 : 59.0;
     const tEmb = THREE.MathUtils.clamp(dOff / embSpan, 0, 1);
     const easeEmb = tEmb * tEmb * (3 - 2 * tEmb);
     const vergeY = THREE.MathUtils.lerp(p.y - 0.18, terrY - 0.12, easeEmb);
@@ -4369,9 +4640,110 @@ export function buildTrack(
   boulderInst.instanceMatrix.needsUpdate = true;
   group.add(boulderInst);
 
+  // 12b) Futuristic Illuminated Glass Skyscrapers & Architectural Cyber-Towers (Tokyo Neon Bay & Yas Grand Circuit — 2 DCs!)
+  if (isUrbanSkyline) {
+    const { canvas: twCanvas, ctx: twCtx } = makeCanvas(256, 512);
+    twCtx.fillStyle = trackId === 'tokyo_neon_bay' ? '#0b1426' : '#132033';
+    twCtx.fillRect(0, 0, 256, 512);
+    for (let fy = 8; fy < 504; fy += 14) {
+      twCtx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+      twCtx.fillRect(0, fy - 2, 256, 2);
+      for (let wx = 8; wx < 248; wx += 18) {
+        const hSeed = seededHash2D(wx, fy, trackId === 'tokyo_neon_bay' ? 9103 : 9241);
+        if (hSeed > 0.34) {
+          twCtx.fillStyle =
+            trackId === 'tokyo_neon_bay'
+              ? hSeed > 0.82
+                ? '#38bdf8'
+                : hSeed > 0.58
+                  ? '#fef08a'
+                  : '#93c5fd'
+              : hSeed > 0.72
+                ? '#fde68a'
+                : '#e0f2fe';
+          twCtx.fillRect(wx, fy, 12, 9);
+        }
+      }
+    }
+    const facadeTex = new THREE.CanvasTexture(twCanvas);
+    facadeTex.colorSpace = THREE.SRGBColorSpace;
+    facadeTex.wrapS = THREE.RepeatWrapping;
+    facadeTex.wrapT = THREE.RepeatWrapping;
+    trackTex(res, facadeTex);
+
+    const towerMat = trackMat(res, new THREE.MeshStandardMaterial({
+      map: facadeTex,
+      emissiveMap: facadeTex,
+      emissive: new THREE.Color(trackId === 'tokyo_neon_bay' ? 0x7dd3fc : 0xfde68a),
+      emissiveIntensity: trackId === 'tokyo_neon_bay' ? 0.52 : 0.34,
+      roughness: 0.24,
+      metalness: 0.72,
+      envMapIntensity: 1.25
+    }));
+    applyVolumetricHaze(towerMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
+
+    const crownLedColor = trackId === 'tokyo_neon_bay' ? 0x22d3ee : 0xf59e0b;
+    const towerCrownMat = trackMat(res, new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: crownLedColor,
+      emissiveIntensity: 1.75,
+      roughness: 0.2
+    }));
+
+    const towerGeo = trackGeo(res, new THREE.BoxGeometry(1, 1, 1));
+    const towerCount = Math.round((trackId === 'tokyo_neon_bay' ? 135 : 82) * Math.max(0.65, density));
+    const towerInst = new THREE.InstancedMesh(towerGeo, towerMat, towerCount);
+    const crownInst = new THREE.InstancedMesh(towerGeo, towerCrownMat, towerCount);
+    let placedTowers = 0;
+
+    for (let i = 0; i < towerCount * 3.8 && placedTowers < towerCount; i++) {
+      const r1 = seededHash2D(i, 1, 9311);
+      const r2 = seededHash2D(i, 2, 9323);
+      const r3 = seededHash2D(i, 3, 9337);
+      const sPos = 60 + r1 * (totalLength - 120);
+      const smp = sampleAt(sPos);
+      if (smp.inTunnel) continue;
+      const side: -1 | 1 = i % 2 === 0 ? 1 : -1;
+      // Keep open bay vista on ocean side along viaduct, while lining city side & distant harbor skyline
+      if (smp.surface === 'skyway' && side === cfg.coastSide && r2 < 0.76) continue;
+
+      const bw = 18 + r2 * 18;
+      const bd = 18 + r3 * 18;
+      const bh = trackId === 'tokyo_neon_bay' ? 42 + Math.pow(r3, 1.3) * 118 : 34 + Math.pow(r2, 1.4) * 86;
+      const minClear = smp.width * 0.5 + smp.shoulderWidth + Math.max(bw, bd) * 0.75 + 22.0;
+      const dist = minClear + r2 * 135.0;
+      const p = smp.pos.clone().addScaledVector(smp.right, side * dist);
+      const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
+      if (roadDist < minClear - 2.0) continue;
+      if (terrY < OCEAN_LEVEL_Y + 1.2) continue;
+
+      const baseFloor = Math.min(terrY, smp.pos.y) - 6.0;
+      const roadYaw = Math.atan2(smp.tangent.x, smp.tangent.z);
+      dummy.position.set(p.x, baseFloor + bh * 0.5, p.z);
+      dummy.rotation.set(0, roadYaw + (r1 > 0.5 ? 0 : Math.PI * 0.25), 0);
+      dummy.scale.set(bw, bh, bd);
+      dummy.updateMatrix();
+      towerInst.setMatrixAt(placedTowers, dummy.matrix);
+
+      dummy.position.set(p.x, baseFloor + bh + 0.65, p.z);
+      dummy.scale.set(bw + 0.8, 1.15, bd + 0.8);
+      dummy.updateMatrix();
+      crownInst.setMatrixAt(placedTowers, dummy.matrix);
+      placedTowers++;
+    }
+    towerInst.count = placedTowers;
+    crownInst.count = placedTowers;
+    towerInst.castShadow = castShadow && quality.preset === 'quality';
+    towerInst.receiveShadow = true;
+    towerInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+    group.add(towerInst, crownInst);
+  }
+
   // 13) Realistic Multi-Branch Alpha-Cutout Conifer Pine Forest (2 InstancedMesh DCs!)
   const { trunkGeo, crownGeo } = buildRealisticPineGeometry(res);
   const trunkMat = trackMat(res, new THREE.MeshStandardMaterial({
+    color: trackId === 'alpine_snow_pass' ? 0xdbe6f2 : 0xffffff,
     map: realTex.pineBarkAlbedo,
     normalMap: realTex.pineBarkNormal,
     normalScale: new THREE.Vector2(0.85, 0.85),
@@ -4380,7 +4752,14 @@ export function buildTrack(
     metalness: 0.01
   }));
   const leavesMat = trackMat(res, new THREE.MeshStandardMaterial({
-    color: trackId === 'red_rock_volcano' ? 0xebe0ca : trackId === 'pacific_horizon' ? 0xdbeee0 : 0xe4f2de,
+    color:
+      trackId === 'alpine_snow_pass'
+        ? 0xf2f8ff
+        : trackId === 'red_rock_volcano'
+          ? 0xebe0ca
+          : trackId === 'pacific_horizon'
+            ? 0xdbeee0
+            : 0xe4f2de,
     map: realTex.pineBough,
     alphaTest: 0.26,
     side: THREE.DoubleSide,
@@ -4392,7 +4771,8 @@ export function buildTrack(
   applyFoliageSSS(leavesMat, quality.foliageSSS, cfg.treeSSS);
   applyVolumetricHaze(leavesMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
 
-  const treeCount = Math.round(480 * density);
+  const treeMult = trackId === 'tokyo_neon_bay' ? 0.16 : trackId === 'yas_grand_circuit' ? 0.32 : lenScale;
+  const treeCount = Math.round(480 * density * treeMult);
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, treeCount));
   const leaves = new THREE.InstancedMesh(crownGeo, leavesMat, Math.max(1, treeCount));
 
@@ -4418,10 +4798,9 @@ export function buildTrack(
     const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
     if (roadDist < smp.width * 0.5 + smp.shoulderWidth + 4.8) continue;
     if (terrY < OCEAN_LEVEL_Y + 3.2) continue;
-    // Skip near-vertical cliff faces so pine trunks NEVER float mid-air above steep rock slopes!
     if (terrY > smp.pos.y + 32.0 || terrY < smp.pos.y - 10.0) continue;
 
-    const sc = 0.95 + r3 * 0.90; // towering 0.95..1.85 varied heights framing curves!
+    const sc = 0.95 + r3 * 0.90;
     const { h: hN } = evalTerrain(p.x + 2.2, p.z);
     const { h: hS } = evalTerrain(p.x - 2.2, p.z);
     const yBase = Math.min(terrY, hN, hS) - 1.35;
@@ -4448,7 +4827,14 @@ export function buildTrack(
   // 13b) Instanced Roadside Mediterranean Dry Grass & Coastal Sage Scrub Tufts (1 single DC!)
   const grassGeo = buildCrossedGrassTuftGeometry(res);
   const grassMat = trackMat(res, new THREE.MeshStandardMaterial({
-    color: trackId === 'red_rock_volcano' ? 0xf2d6ac : trackId === 'pacific_horizon' ? 0xe6eee0 : 0xf4ebd6,
+    color:
+      trackId === 'alpine_snow_pass'
+        ? 0xf0f7ff
+        : trackId === 'red_rock_volcano'
+          ? 0xf2d6ac
+          : trackId === 'pacific_horizon'
+            ? 0xe6eee0
+            : 0xf4ebd6,
     map: realTex.grassTuft,
     alphaTest: 0.28,
     side: THREE.DoubleSide,
@@ -4459,7 +4845,7 @@ export function buildTrack(
   applyFoliageSSS(grassMat, quality.foliageSSS, cfg.treeSSS);
   applyVolumetricHaze(grassMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
 
-  const grassCount = Math.round(780 * density);
+  const grassCount = Math.round(780 * density * (isUrbanSkyline ? 0.30 : lenScale));
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, Math.max(1, grassCount));
   let placedGrass = 0;
   for (let i = 0; i < grassCount * 3.2 && placedGrass < grassCount; i++) {
@@ -4472,17 +4858,15 @@ export function buildTrack(
     const smp = sampleVisualAt(sPos);
     if (smp.inTunnel || smp.surface === 'skyway') continue;
     const side: -1 | 1 = i % 2 === 0 ? 1 : -1;
-    const edgeOffset = nearPaddock(sPos) ? 7.2 + r2 * 6.5 : 3.9 + r2 * 13.5;
+    const edgeOffset = nearPaddock(sPos) ? 7.2 + r2 * 6.5 : 4.2 + r2 * 13.5;
     const p = smp.pos.clone().addScaledVector(smp.right, side * (smp.width * 0.5 + edgeOffset));
     const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
-    if (roadDist < smp.width * 0.5 + 3.7) continue;
-    // STRICT ocean & viaduct guards: ZERO grass tufts ever spawn in or near water!
+    if (roadDist < smp.width * 0.5 + 3.9) continue;
     if (terrY < OCEAN_LEVEL_Y + 3.8) continue;
     if (Math.abs(terrY - p.y) > 4.5) continue;
 
-    // Ground cleanly onto visible embankment skirt / hillside surface (zero floating, zero buried!)
     const dOff = Math.max(0, edgeOffset - (smp.shoulderWidth - 0.35));
-    const embSpan = safeTrenchR > 54 ? 72.0 : 49.0;
+    const embSpan = safeTrenchR > 64 ? 78.0 : 59.0;
     const tEmb = THREE.MathUtils.clamp(dOff / embSpan, 0, 1);
     const easeEmb = tEmb * tEmb * (3 - 2 * tEmb);
     const grassY = THREE.MathUtils.lerp(p.y - 0.22, terrY - 0.12, easeEmb) - 0.08;
@@ -4519,9 +4903,9 @@ export function buildTrack(
     metalness: 0.1
   }));
 
-  for (let s = 180; s < cfg.tunnelRange[0] - 80; s += 110) {
+  for (let s = 180; s < cfg.tunnelRange[0] - 80; s += 130) {
     const smp = sampleAt(s);
-    const side = Math.round(s / 110) % 2 === 0 ? 1 : -1;
+    const side = Math.round(s / 130) % 2 === 0 ? 1 : -1;
     const d = side * (smp.width * 0.5 + 0.85);
     const post = new THREE.Mesh(postBodyGeo, smashPostMat);
     post.castShadow = castShadow;
@@ -4596,7 +4980,7 @@ export function buildTrack(
     bg.add(flame);
     burnerGlows.push(flame);
 
-    const bp = launchSample.pos.clone().addScaledVector(launchSample.right, side * 34);
+    const bp = launchSample.pos.clone().addScaledVector(launchSample.right, side * 38);
     const baseY = bp.y + 28;
     bg.position.set(bp.x, baseY, bp.z);
     group.add(bg);
@@ -4625,7 +5009,7 @@ export function buildTrack(
   const puffData: Array<{ basePos: THREE.Vector3; phase: number; speed: number }> = [];
 
   for (const side of [-1, 1]) {
-    const flarePos = finishSample.pos.clone().addScaledVector(finishSample.right, side * 12.6);
+    const flarePos = finishSample.pos.clone().addScaledVector(finishSample.right, side * (finishSample.width * 0.5 + 3.8));
     const fm = new THREE.Matrix4().makeTranslation(flarePos.x, flarePos.y, flarePos.z);
     batcher.add(canisterGeo, canisterMat, new THREE.Matrix4().multiplyMatrices(fm, new THREE.Matrix4().makeTranslation(0, 0.68, 0)));
     batcher.add(tipGeo, tipMat, new THREE.Matrix4().multiplyMatrices(fm, new THREE.Matrix4().makeTranslation(0, 1.4, 0)));

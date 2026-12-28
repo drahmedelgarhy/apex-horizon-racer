@@ -145,6 +145,7 @@ const state = {
   activeCar: createStarterCar(),
   draftCar: createStarterCar(),
   selectedTrack: 'sierra_canyon' as TrackId,
+  raceDistanceMode: 'standard' as 'standard' | 'endurance',
   leaderboard: [] as RaceResultRecord[],
   authNotice: '' as string,
   showExternalLink: false,
@@ -156,7 +157,7 @@ const state = {
   lobbyAvgPi: 640,
   lobbyTier: 'B',
   lobbyCountdownS: 6,
-  lobbyAiFill: 5,
+  lobbyAiFill: 7,
   // Race result modal
   activeRaceSessionId: '' as string,
   finishSummary: null as RaceFinishSummary | null,
@@ -191,7 +192,7 @@ showroom = new CarShowroom(showroomStage, getQualityConfig(state.qualityPreset))
 showroom.setCar(state.activeCar);
 showroom.setTimeOfDay(state.settings.timeOfDay);
 
-// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles, lighting & drawers cleanly
+// Expose lightweight showroom QA helper so automated tests can inspect all vehicle angles, lighting, maps & drawers cleanly
 (window as unknown as { __APEX_SHOWROOM__?: Record<string, unknown> }).__APEX_SHOWROOM__ = {
   setPreset: (preset: ShowcaseCameraPreset) => {
     state.showcasePreset = preset;
@@ -200,6 +201,10 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
   },
   setQuality: (preset: QualityPreset) => applyQualityPreset(preset),
   setTimeOfDay: (tod: TimeOfDay) => applyTimeOfDay(tod),
+  setTrack: (trackId: TrackId) => {
+    state.selectedTrack = trackId;
+    renderUI();
+  },
   openTab: (tab: DrawerTab) => {
     state.drawerOpen = true;
     state.drawerTab = tab;
@@ -225,7 +230,10 @@ showroom.setTimeOfDay(state.settings.timeOfDay);
     }
     startFreeRoamDrive();
   },
-  startRace: () => startQuickAIRace()
+  startRace: (trackId?: TrackId) => {
+    if (trackId) state.selectedTrack = trackId;
+    startQuickAIRace();
+  }
 };
 
 function switchShowcaseFleetCar(chassisId: ChassisId, silent = false): void {
@@ -552,8 +560,24 @@ async function buyUpgrade(key: keyof UpgradeLevels): Promise<void> {
 function startQuickAIRace(): void {
   const car = structuredClone(state.activeCar);
   const stats = computeCarStats(car);
-  const aiNames = ['M. Rossi', 'K. Al-Mansoor', 'S. Tanaka', 'L. Moreau', 'R. Vance'];
-  const personalities: Array<AISpec['personality']> = ['aggressive', 'balanced', 'technical', 'defensive', 'high_speed'];
+  const aiNames = [
+    'M. Rossi',
+    'K. Al-Mansoor',
+    'S. Tanaka',
+    'L. Moreau',
+    'R. Vance',
+    'A. Hassan',
+    'T. Novak'
+  ];
+  const personalities: Array<AISpec['personality']> = [
+    'aggressive',
+    'balanced',
+    'technical',
+    'defensive',
+    'high_speed',
+    'aggressive',
+    'technical'
+  ];
   const aiSpecs: AISpec[] = aiNames.map((name, i) => {
     const jitter = Math.round((Math.random() * 2 - 1) * 45);
     const pi = Math.min(999, Math.max(100, stats.pi + jitter));
@@ -567,6 +591,10 @@ function startQuickAIRace(): void {
       personality: personalities[i % personalities.length]
     };
   });
+  const tDef = getTrackDef(state.selectedTrack);
+  const baseLaps = tDef.defaultLaps ?? 1;
+  const laps = baseLaps > 1 ? (state.raceDistanceMode === 'endurance' ? baseLaps + 1 : baseLaps) : 1;
+
   state.activeRaceSessionId = '';
   if (state.user && state.profile && car.id && car.id !== 'starter-valkyrie') {
     void startRaceSessionApi({
@@ -583,6 +611,7 @@ function startQuickAIRace(): void {
   launchRace({
     mode: 'race',
     trackId: state.selectedTrack,
+    laps,
     playerCar: car,
     playerName: state.user?.displayName || 'أنت',
     isOnline: false,
@@ -623,7 +652,7 @@ async function startOnlineMatchmaking(): Promise<void> {
   state.lobbyAvgPi = stats.pi;
   state.lobbyTier = stats.tier;
   state.lobbyCountdownS = 6;
-  state.lobbyAiFill = 5;
+  state.lobbyAiFill = 7;
   renderUI();
 
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
@@ -649,7 +678,7 @@ async function startOnlineMatchmaking(): Promise<void> {
       state.lobbyPlayers = msg.players || [];
       state.lobbyAvgPi = msg.avgPi || stats.pi;
       state.lobbyTier = msg.tier || stats.tier;
-      state.lobbyAiFill = msg.aiFillCount ?? 5;
+      state.lobbyAiFill = msg.aiFillCount ?? 7;
       state.lobbyCountdownS = Math.max(0, Math.ceil((msg.countdownMs || 0) / 1000));
       window.clearInterval(lobbyInterval);
       lobbyInterval = window.setInterval(() => {
@@ -665,9 +694,12 @@ async function startOnlineMatchmaking(): Promise<void> {
       state.activeRaceSessionId = String(msg.sessionId || '');
       const peers: OnlinePeerSpec[] = (msg.players || []).filter((p: OnlinePeerSpec) => p.uid !== user.uid);
       const mySpec = (msg.players || []).find((p: OnlinePeerSpec) => p.uid === user.uid);
+      const onlineTrackId = (msg.trackId || state.selectedTrack) as TrackId;
+      const onlineLaps = getTrackDef(onlineTrackId).defaultLaps ?? 1;
       launchRace({
         mode: 'race',
-        trackId: msg.trackId || state.selectedTrack,
+        trackId: onlineTrackId,
+        laps: onlineLaps,
         playerCar: structuredClone(state.activeCar),
         playerName: user.displayName || 'أنت',
         isOnline: true,
@@ -735,6 +767,7 @@ function pulseTransitionCurtain(): void {
 function launchRace(opts: {
   mode?: DriveMode;
   trackId: TrackId;
+  laps?: number;
   playerCar: CarBuild;
   playerName: string;
   isOnline: boolean;
@@ -781,7 +814,7 @@ function launchRace(opts: {
         recordWorldEventMilestone({
           cleanRace: summary.cleanRace,
           collisionsDelta: summary.collisionsCount,
-          drivenKmDelta: 3.6
+          drivenKmDelta: 9.8
         });
         state.finishSummary = summary;
         renderUI();
@@ -857,6 +890,15 @@ function updateRaceHUD(hud: RaceHUDState): void {
   if (elDist) {
     elDist.textContent =
       hud.distanceLeftM > 999 ? `${(hud.distanceLeftM / 1000).toFixed(2)} KM` : `${hud.distanceLeftM} M`;
+  }
+  const elLap = document.getElementById('hud-lap');
+  if (elLap) {
+    elLap.textContent =
+      hud.mode === 'freeroam'
+        ? 'جولة مفتوحة · 4 حارات'
+        : hud.totalLaps > 1
+        ? `اللفة ${hud.currentLap} / ${hud.totalLaps}`
+        : 'سباق طويل · 4 حارات';
   }
   const elSpeed = document.getElementById('hud-speed');
   if (elSpeed) elSpeed.textContent = String(hud.speedKmh);
@@ -1509,13 +1551,20 @@ function renderUI(): void {
       <div class="race-hud">
         <div class="hud-pos-box">
           <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'أحداث العالم' : 'المركز'}</div>
-          <div id="hud-pos" class="hud-pos-num">${isFreeRoam ? '🌍 حر' : '1 / 6'}</div>
+          <div id="hud-pos" class="hud-pos-num">${isFreeRoam ? '🌍 حر' : '1 / 8'}</div>
           <div id="hud-time" class="ltr" style="font-size:12px; color:#93c5fd;">0:00.0</div>
         </div>
 
         <div class="hud-dist-box">
-          <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'المسار الساحلي' : 'المسافة للنهاية'}</div>
+          <div style="font-size:11px; color:var(--text-dim);">${isFreeRoam ? 'العالم المفتوح' : 'المسافة للنهاية'}</div>
           <div id="hud-dist" class="ltr" style="font-size:20px; font-weight:700;">${trackDef.lengthLabel}</div>
+          <div id="hud-lap" style="font-size:11.5px; color:#fde68a; font-weight:700;">${
+            isFreeRoam
+              ? 'جولة مفتوحة · 4 حارات'
+              : (trackDef.defaultLaps ?? 1) > 1
+              ? `اللفة 1 / ${state.raceDistanceMode === 'endurance' ? (trackDef.defaultLaps ?? 2) + 1 : trackDef.defaultLaps}`
+              : 'سباق طويل · 4 حارات'
+          }</div>
         </div>
 
         <div id="hud-surface" class="hud-surface-pill">أسفلت جاف</div>
@@ -1670,7 +1719,7 @@ function renderUI(): void {
         <div class="brand-badge">AH</div>
         <div>
           <div class="brand-title">APEX HORIZON</div>
-          <div class="brand-sub desktop-only-topbar">Simcade Balanced Physics • 14 ماركة وبصمة صوتية مستقلة</div>
+          <div class="brand-sub desktop-only-topbar">Simcade v8 • 6 خرائط عالمية (4 حارات) • تصادمات فيزيائية ومحركات حقيقية</div>
         </div>
       </div>
 
@@ -1773,6 +1822,7 @@ function renderUI(): void {
             ${TRACKS.map(
               (t) => `
               <div class="track-card ${state.selectedTrack === t.id ? 'active' : ''}" data-track="${t.id}">
+                ${t.biomeBadgeAr ? `<div class="track-biome-badge">${t.biomeBadgeAr}</div>` : ''}
                 <div class="track-card-head">
                   <h4>${t.nameAr}</h4>
                   <span class="ltr track-len-badge">${t.lengthLabel}</span>
@@ -1784,6 +1834,14 @@ function renderUI(): void {
           </div>
 
           <div class="hub-cta-bar">
+            ${
+              (trackDef.defaultLaps ?? 1) > 1
+                ? `<div class="seg-group race-dist-toggle" title="طول مسافة السباق">
+                    <button class="seg-btn ${state.raceDistanceMode === 'standard' ? 'active' : ''}" data-race-dist="standard">قياسي (${trackDef.defaultLaps} لفات)</button>
+                    <button class="seg-btn ${state.raceDistanceMode === 'endurance' ? 'active' : ''}" data-race-dist="endurance">تحمّل (${(trackDef.defaultLaps ?? 2) + 1} لفات)</button>
+                  </div>`
+                : `<span class="pill race-dist-toggle" style="font-size:11px; color:#fde68a; border-color:rgba(232,198,134,0.35);">🛣️ 4 حارات سريعة · <strong class="ltr">${trackDef.lengthLabel}</strong></span>`
+            }
             <div class="hub-cta-actions">
               <button id="btn-play-ai" class="btn btn-primary btn-cta-main"><span class="nav-lbl-full">▶ ابدأ السباق (ضد AI)</span><span class="nav-lbl-compact">▶ سباق AI</span></button>
               <button id="btn-play-freeroam" class="btn btn-freeroam btn-cta-main"><span class="nav-lbl-full">🌍 جولة حرة (عالم مفتوح)</span><span class="nav-lbl-compact">🌍 جولة حرة</span></button>
@@ -2230,6 +2288,13 @@ function bindHubEvents(): void {
   document.querySelectorAll<HTMLElement>('[data-track]').forEach((el) => {
     el.addEventListener('click', () => {
       state.selectedTrack = el.dataset.track as TrackId;
+      renderUI();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-race-dist]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.raceDistanceMode = el.dataset.raceDist === 'endurance' ? 'endurance' : 'standard';
       renderUI();
     });
   });

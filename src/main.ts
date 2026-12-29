@@ -54,7 +54,7 @@ import {
   getVehicleHandlingProfile,
   type DrivingFeelProfileId
 } from './game/handlingProfiles';
-import type { TimeOfDay } from './game/pbrMaterials';
+import type { TimeOfDay, WeatherMode } from './game/pbrMaterials';
 import {
   detectDefaultQuality,
   getQualityConfig,
@@ -112,7 +112,13 @@ const OWNER_ADMIN_EMAIL = 'ahmed.elgarhy10@gmail.com';
 const TIME_OF_DAY_OPTIONS: Array<{ id: TimeOfDay; labelAr: string; icon: UiIconName }> = [
   { id: 'sunrise', labelAr: 'شروق', icon: 'sunrise' },
   { id: 'day', labelAr: 'نهار', icon: 'sun' },
-  { id: 'sunset', labelAr: 'غروب', icon: 'sunset' }
+  { id: 'sunset', labelAr: 'غروب', icon: 'sunset' },
+  { id: 'night', labelAr: 'ليل', icon: 'moon' }
+];
+
+const WEATHER_OPTIONS: Array<{ id: WeatherMode; labelAr: string; icon: UiIconName }> = [
+  { id: 'clear', labelAr: 'صافي', icon: 'sun' },
+  { id: 'rain', labelAr: 'ممطر', icon: 'cloudRain' }
 ];
 
 const SHOWCASE_PRESETS: Array<{ id: ShowcaseCameraPreset; labelAr: string }> = [
@@ -263,6 +269,7 @@ const uiLayer = document.getElementById('ui-layer')!;
 showroom = new CarShowroom(showroomStage, getQualityConfig(state.qualityPreset));
 showroom.setCar(state.activeCar);
 showroom.setTimeOfDay(state.settings.timeOfDay);
+showroom.setWeather(state.settings.weather);
 
 function isCurrentOwnerAdmin(): boolean {
   const email = (state.user?.email || state.profile?.email || '').trim().toLowerCase();
@@ -278,6 +285,7 @@ function isCurrentOwnerAdmin(): boolean {
   },
   setQuality: (preset: QualityPreset) => applyQualityPreset(preset),
   setTimeOfDay: (tod: TimeOfDay) => applyTimeOfDay(tod),
+  setWeather: (weather: WeatherMode) => applyWeather(weather),
   setTrack: (trackId: TrackId) => {
     state.selectedTrack = trackId;
     renderUI();
@@ -479,7 +487,17 @@ function applyTimeOfDay(tod: TimeOfDay): void {
   showroom?.setTimeOfDay(tod);
   raceEngine?.setTimeOfDay(tod);
   const label = TIME_OF_DAY_OPTIONS.find((t) => t.id === tod)?.labelAr || tod;
-  showToast(`الإضاءة والطقس: ${label}`);
+  showToast(`وقت اليوم والإضاءة: ${label}`);
+  renderUI();
+}
+
+function applyWeather(weather: WeatherMode): void {
+  state.settings.weather = weather;
+  saveDriverSettings(state.settings);
+  showroom?.setWeather(weather);
+  raceEngine?.setWeather(weather, true);
+  const label = WEATHER_OPTIONS.find((w) => w.id === weather)?.labelAr || weather;
+  showToast(`حالة الطقس والطريق: ${label}`);
   renderUI();
 }
 
@@ -1345,6 +1363,7 @@ function launchRace(opts: {
     ...opts,
     mode: state.driveMode,
     timeOfDay: state.settings.timeOfDay,
+    weather: state.settings.weather,
     driverSettings: state.settings,
     quality: getQualityConfig(state.qualityPreset),
     onHUD: (hud) => updateRaceHUD(hud),
@@ -1415,6 +1434,7 @@ function exitRaceToHub(): void {
   showroom?.setVisible(true);
   showroom?.setDrawerOffset(false);
   showroom?.setTimeOfDay(state.settings.timeOfDay);
+  showroom?.setWeather(state.settings.weather);
   showroom?.setCar(state.activeCar);
   state.screen = 'hub';
   state.finishSummary = null;
@@ -1510,6 +1530,9 @@ function updateRaceHUD(hud: RaceHUDState): void {
   document.querySelectorAll<HTMLElement>('[data-tod]').forEach((el) => {
     el.classList.toggle('active', el.dataset.tod === hud.timeOfDay);
   });
+  document.querySelectorAll<HTMLElement>('[data-weather]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.weather === hud.weather);
+  });
 
   const elWorldEvt = document.getElementById('hud-world-event');
   if (elWorldEvt) {
@@ -1571,9 +1594,9 @@ function updateRaceHUD(hud: RaceHUDState): void {
 }
 
 function renderQualitySwitcher(): string {
-  const presets: QualityPreset[] = ['performance', 'balanced', 'quality'];
+  const presets: QualityPreset[] = ['low', 'medium', 'high', 'ultra'];
   return `
-    <div class="seg-control" title="إعدادات الجرافيك والأداء">
+    <div class="seg-control" title="إعدادات الجرافيك والأداء (Low / Medium / High / Ultra)">
       ${presets
         .map(
           (p) =>
@@ -1590,6 +1613,17 @@ function renderTimeOfDaySwitcher(): string {
       ${TIME_OF_DAY_OPTIONS.map(
         (t) =>
           `<button class="seg-btn ${state.settings.timeOfDay === t.id ? 'active' : ''}" data-tod="${t.id}">${uiIcon(t.icon, 13)} <span>${t.labelAr}</span></button>`
+      ).join('')}
+    </div>
+  `;
+}
+
+function renderWeatherSwitcher(): string {
+  return `
+    <div class="seg-control" title="حالة الطقس وانعكاس الأسفلت المبلل">
+      ${WEATHER_OPTIONS.map(
+        (w) =>
+          `<button class="seg-btn ${state.settings.weather === w.id ? 'active' : ''}" data-weather="${w.id}">${uiIcon(w.icon, 13)} <span>${w.labelAr}</span></button>`
       ).join('')}
     </div>
   `;
@@ -2028,11 +2062,19 @@ function renderDrawerContent(): string {
       </div>
 
       <div>
-        <div class="section-label">الإضاءة الجوية وإمكانية الوصول</div>
+        <div class="section-label">الجرافيك والإضاءة الجوية والطقس</div>
         <div style="display:flex; flex-direction:column; gap:7px;">
+          <div class="setting-row">
+            <span>مستوى الجرافيك (Low / Medium / High / Ultra)</span>
+            ${renderQualitySwitcher()}
+          </div>
           <div class="setting-row">
             <span>وقت اليوم (إضاءة طبيعية)</span>
             ${renderTimeOfDaySwitcher()}
+          </div>
+          <div class="setting-row">
+            <span>حالة الطقس والأسفلت المبلل</span>
+            ${renderWeatherSwitcher()}
           </div>
           <div class="setting-row">
             <div><strong>تقليل الحركة (Reduce Motion)</strong><div style="font-size:10px; color:var(--text-dim);">يلغي اهتزاز الكاميرا ويهدئ تغيّر الزاوية</div></div>
@@ -2175,6 +2217,7 @@ function renderUI(): void {
         <div class="hud-pills">
           <span id="hud-fps" class="pill ltr desktop-only-topbar" style="font-size:11px; color:#93c5fd;">60 FPS</span>
           <span class="desktop-only-topbar">${renderTimeOfDaySwitcher()}</span>
+          <span class="desktop-only-topbar">${renderWeatherSwitcher()}</span>
           <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
           <button id="btn-drift-mode" class="btn btn-feel-mode ${feelId} btn-sm" title="تبديل نمط استجابة القيادة Comfort / Sport / Pro (M)">${uiIcon('sliders', 13)} <span>${FEEL_PROFILE_BADGE_AR[feelId]}</span></button>
           <button id="btn-mobile-steer-cycle" class="btn btn-ghost btn-sm mobile-only-pill" title="تبديل تحكم التوجيه">${steerMode === 'wheel' ? `${uiIcon('wheel', 13)} دركسيون` : steerMode === 'tilt' ? `${uiIcon('phone', 13)} إمالة` : 'أزرار التوجيه'}</button>
@@ -2367,6 +2410,7 @@ function renderUI(): void {
 
       <div class="hud-pills">
         <span class="desktop-only-topbar">${renderTimeOfDaySwitcher()}</span>
+        <span class="desktop-only-topbar">${renderWeatherSwitcher()}</span>
         <span class="desktop-only-topbar">${renderQualitySwitcher()}</span>
         ${
           isOwnerAdmin
@@ -3143,6 +3187,11 @@ function bindQualityButtons(): void {
   document.querySelectorAll<HTMLElement>('[data-tod]').forEach((el) => {
     el.addEventListener('click', () => {
       applyTimeOfDay(el.dataset.tod as TimeOfDay);
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-weather]').forEach((el) => {
+    el.addEventListener('click', () => {
+      applyWeather(el.dataset.weather as WeatherMode);
     });
   });
 }

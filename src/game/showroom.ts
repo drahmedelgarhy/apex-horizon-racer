@@ -39,7 +39,7 @@ interface CameraPresetSpec {
   autoOrbit: boolean;
 }
 
-export type ShowroomTimeOfDay = 'sunrise' | 'day' | 'sunset';
+export type ShowroomTimeOfDay = 'sunrise' | 'day' | 'sunset' | 'night';
 
 interface ShowroomLightingSpec {
   skyTop: number;
@@ -107,6 +107,22 @@ const TOD_LIGHTING: Record<ShowroomTimeOfDay, ShowroomLightingSpec> = {
     bayFillIntensity: 0.55,
     sssHex: 0xffae66,
     bayLightEmissive: 1.75
+  },
+  night: {
+    skyTop: 0x050a16,
+    skyHorizon: 0x12223f,
+    fogColor: 0x0d172c,
+    groundColor: 0x1d2330,
+    sunColor: 0xa6c4f5,
+    sunIntensity: 1.12,
+    sunPos: new THREE.Vector3(-24, 18, -28),
+    hemiSky: 0x355084,
+    hemiGround: 0x141a28,
+    hemiIntensity: 0.62,
+    bayFillColor: 0xffe4c2,
+    bayFillIntensity: 1.18,
+    sssHex: 0x3f5e6e,
+    bayLightEmissive: 2.45
   }
 };
 const FOG_COLOR = TOD_LIGHTING.day.fogColor;
@@ -605,6 +621,7 @@ export class CarShowroom {
   private bayFill: THREE.DirectionalLight;
   private bayLightMat: THREE.MeshStandardMaterial;
   private timeOfDay: ShowroomTimeOfDay = 'day';
+  private weather: 'clear' | 'rain' = 'clear';
   private quality: QualityConfig;
   private perfMonitor: PerformanceMonitor;
   private post: PostPipelineHandle;
@@ -1119,7 +1136,7 @@ export class CarShowroom {
     if (this.oceanHandle.material.normalMap) {
       trackTex(this.res, this.oceanHandle.material.normalMap);
     }
-    const oceanSeg = this.quality.preset === 'performance' ? 24 : 48;
+    const oceanSeg = this.quality.preset === 'low' ? 24 : 48;
     const oceanGeo = trackGeo(this.res, new THREE.PlaneGeometry(1800, 1400, oceanSeg, oceanSeg));
     oceanGeo.rotateX(-Math.PI / 2);
     const ocean = new THREE.Mesh(oceanGeo, this.oceanHandle.material);
@@ -1289,7 +1306,8 @@ export class CarShowroom {
       sunColor: spec.sunColor,
       sunDir,
       size: this.quality.envMapSize,
-      timeOfDay: this.timeOfDay
+      timeOfDay: this.timeOfDay,
+      weather: this.weather
     });
     this.scene.environment = this.envTex;
 
@@ -1299,7 +1317,8 @@ export class CarShowroom {
       fogColor: spec.fogColor,
       sunPos: spec.sunPos,
       quality: this.quality,
-      timeOfDay: this.timeOfDay
+      timeOfDay: this.timeOfDay,
+      weather: this.weather
     });
   }
 
@@ -1421,6 +1440,15 @@ export class CarShowroom {
         spec.skyHorizon
       );
     }
+    this.carRig?.setExhaustState(true, false, false, false, 0.8, false);
+  }
+
+  public setWeather(weather: 'clear' | 'rain'): void {
+    if (this.disposed) return;
+    if (this.weather === weather) return;
+    this.weather = weather;
+    this.rebuildAtmosphereAndEnv();
+    this.post.setMotionState?.(0, 0, this.timeOfDay, this.weather, false);
   }
 
   public setQuality(q: QualityConfig): void {

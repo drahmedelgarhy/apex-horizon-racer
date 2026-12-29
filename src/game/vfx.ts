@@ -530,29 +530,51 @@ export class DrivingVFX {
     }
 
     if (surface === 'wet_asphalt') {
-      if (speedMs <= 10) return;
-      const speedFactor = Math.max(0, Math.min(1, (speedMs - 10) / 45));
-      const factor = Math.max(speedFactor, slip * 0.85);
-      const count = this.spawnCountFromRate(6 + factor * 16, dt);
+      if (speedMs <= 6.5) return;
+      const speedFactor = Math.max(0, Math.min(1, (speedMs - 6.5) / 44));
+      const factor = Math.max(speedFactor, slip * 0.88);
+      // 1) Atomized rearward rooster-tail road spray plume
+      const count = this.spawnCountFromRate(10 + factor * 28, dt);
       for (let k = 0; k < count; k++) {
-        const lift = 1.6 + factor * 2.8 + Math.random() * 1.1;
-        const tint = 0.9 + Math.random() * 0.15;
+        const lift = 1.35 + factor * 2.75 + Math.random() * 1.15;
+        const tint = 0.92 + Math.random() * 0.12;
         this.spawnPuff(
           KIND_SPRAY,
-          pos.x + this._normal.x * 0.16 + (Math.random() - 0.5) * 0.26,
-          pos.y + this._normal.y * 0.16,
-          pos.z + this._normal.z * 0.16 + (Math.random() - 0.5) * 0.26,
-          vel.x * 0.34 + (Math.random() - 0.5) * 2.8 + this._normal.x * lift,
-          vel.y * 0.28 + this._normal.y * lift,
-          vel.z * 0.34 + (Math.random() - 0.5) * 2.8 + this._normal.z * lift,
-          0.32 + factor * 0.28 + Math.random() * 0.14,
-          0.28 + factor * 0.18,
-          1.15 + factor * 0.95 + Math.random() * 0.25,
-          0.16 + factor * 0.14,
-          0.58 * tint,
-          0.72 * tint,
-          0.86 * tint
+          pos.x + this._normal.x * 0.14 + (Math.random() - 0.5) * 0.28,
+          pos.y + this._normal.y * 0.14,
+          pos.z + this._normal.z * 0.14 + (Math.random() - 0.5) * 0.28,
+          vel.x * 0.24 + (Math.random() - 0.5) * 2.9 + this._normal.x * lift,
+          vel.y * 0.22 + this._normal.y * lift,
+          vel.z * 0.24 + (Math.random() - 0.5) * 2.9 + this._normal.z * lift,
+          0.36 + factor * 0.34 + Math.random() * 0.16,
+          0.32 + factor * 0.26,
+          1.35 + factor * 1.25 + Math.random() * 0.32,
+          0.22 + factor * 0.20,
+          0.76 * tint,
+          0.83 * tint,
+          0.92 * tint
         );
+      }
+      // 2) Fine ballistic water droplets kicked outward from tire tread grooves
+      if (speedMs > 12) {
+        const dropCount = this.spawnCountFromRate(4 + factor * 14, dt);
+        for (let k = 0; k < dropCount; k++) {
+          const kickUp = 2.1 + factor * 4.2 + Math.random() * 1.8;
+          this.spawnShard(
+            KIND_GRAVEL,
+            pos.x + this._normal.x * 0.12 + (Math.random() - 0.5) * 0.22,
+            pos.y + this._normal.y * 0.12,
+            pos.z + this._normal.z * 0.12 + (Math.random() - 0.5) * 0.22,
+            -vel.x * 0.16 + (Math.random() - 0.5) * 4.2 + this._normal.x * kickUp,
+            -vel.y * 0.08 + this._normal.y * kickUp,
+            -vel.z * 0.16 + (Math.random() - 0.5) * 4.2 + this._normal.z * kickUp,
+            0.26 + Math.random() * 0.20,
+            0.28 + Math.random() * 0.24,
+            0.80,
+            0.88,
+            0.96
+          );
+        }
       }
     }
   }

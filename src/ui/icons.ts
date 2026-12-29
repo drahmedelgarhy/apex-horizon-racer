@@ -25,6 +25,8 @@ export type UiIconName =
   | 'sunrise'
   | 'sun'
   | 'sunset'
+  | 'moon'
+  | 'cloudRain'
   | 'shield'
   | 'gauge'
   | 'key'
@@ -88,6 +90,10 @@ const PATHS: Record<UiIconName, string> = {
     '<circle cx="12" cy="12" r="4.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/>',
   sunset:
     '<path d="M3.5 17.5h17"/><path d="M7 17.5a5 5 0 0 1 10 0"/><path d="M12 4.5v4M5.8 10.3l2 2M18.2 10.3l-2 2"/><polyline points="9.5,6.5 12,9 14.5,6.5"/>',
+  moon:
+    '<path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11Z"/>',
+  cloudRain:
+    '<path d="M7 15.5a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17.2 9a3.5 3.5 0 0 1 .3 6.98H7Z"/><path d="M9 18.2l-1 2.6M13 18.2l-1 2.6M17 18.2l-1 2.6"/>',
   shield:
     '<path d="M12 3.2 19 6v5.4c0 4.5-3 7.9-7 9.4-4-1.5-7-4.9-7-9.4V6l7-2.8Z"/><polyline points="9,12.2 11.2,14.4 15.4,9.8"/>',
   gauge:

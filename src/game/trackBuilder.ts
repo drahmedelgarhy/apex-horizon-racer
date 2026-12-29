@@ -13,10 +13,17 @@ import {
   getDirtShoulderTextures,
   getRealWorldTextures,
   seededHash2D,
-  type CausticOceanHandle
+  type CausticOceanHandle,
+  type TimeOfDay,
+  type WeatherMode
 } from './pbrMaterials';
+import {
+  createInstancedStreetlampCones,
+  type PlanarRoadReflectionUniforms
+} from './planarReflection';
 import { getQualityConfig, type QualityConfig } from './quality';
 import type { SurfaceType } from './tireMarks';
+import { buildUrbanDistrict, type UrbanDistrictHandle } from './urbanArchitecture';
 import type { TrackFrameQuery } from './vehiclePhysics';
 
 export interface TrackSample {
@@ -60,6 +67,7 @@ export interface WorldEventsSpec {
 export interface BuiltTrack {
   id: TrackId;
   group: THREE.Group;
+  roadMeshes: THREE.Object3D[];
   totalLength: number;
   finishS: number;
   isClosedLoop: boolean;
@@ -71,7 +79,15 @@ export interface BuiltTrack {
   balloons: Array<{ group: THREE.Group; baseY: number; phase: number }>;
   worldEvents: WorldEventsSpec;
   setVisualStage?: (stage: number) => void;
-  setTimeOfDay?: (sunDir: THREE.Vector3, sunColor: number, skyHorizon: number, fogColor: number) => void;
+  setTimeOfDay?: (
+    sunDir: THREE.Vector3,
+    sunColor: number,
+    skyHorizon: number,
+    fogColor: number,
+    tod?: TimeOfDay,
+    weather?: WeatherMode
+  ) => void;
+  setWeather?: (weather: WeatherMode) => void;
   updateDecor: (time: number, dt: number) => void;
   dispose: () => void;
 }
@@ -666,7 +682,8 @@ function applyRealWebPAsphaltShader(
   variant: 'road' | 'skyway' | 'wet',
   dividerStyle: 'double_yellow' | 'amber_dash',
   roadTileX: number,
-  uvScaleV: number
+  uvScaleV: number,
+  planarUniforms?: PlanarRoadReflectionUniforms
 ): void {
   const isWet = variant === 'wet';
   const isSkyway = variant === 'skyway';
@@ -674,28 +691,54 @@ function applyRealWebPAsphaltShader(
   const prevCompile = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey.bind(mat);
 
+  const uPlanarReflTex = planarUniforms?.uPlanarReflTex ?? { value: null };
+  const uPlanarReflMatrix = planarUniforms?.uPlanarReflMatrix ?? { value: new THREE.Matrix4() };
+  const uPlanarReflStrength = planarUniforms?.uPlanarReflStrength ?? { value: 0.0 };
+  const uRoadWetness = planarUniforms?.uRoadWetness ?? { value: 0.0 };
+  const uRainIntensity = planarUniforms?.uRainIntensity ?? { value: 0.0 };
+  const uRoadTime = planarUniforms?.uRoadTime ?? { value: 0.0 };
+
   mat.customProgramCacheKey = () =>
-    `${prevKey()}|apexRealAsphV10_${variant}_${dividerStyle}_${roadTileX.toFixed(2)}`;
+    `${prevKey()}|apexRealAsphV11_${variant}_${dividerStyle}_${roadTileX.toFixed(2)}`;
   mat.onBeforeCompile = (shader, renderer) => {
     prevCompile(shader, renderer);
+    shader.uniforms.uPlanarReflTex = uPlanarReflTex;
+    shader.uniforms.uPlanarReflMatrix = uPlanarReflMatrix;
+    shader.uniforms.uPlanarReflStrength = uPlanarReflStrength;
+    shader.uniforms.uRoadWetness = uRoadWetness;
+    shader.uniforms.uRainIntensity = uRainIntensity;
+    shader.uniforms.uRoadTime = uRoadTime;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vApexRoadWP;\nvarying vec2 vApexRoadUV;'
+        `#include <common>
+        uniform mat4 uPlanarReflMatrix;
+        varying vec3 vApexRoadWP;
+        varying vec2 vApexRoadUV;
+        varying vec4 vApexReflCoord;`
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-        vApexRoadWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vApexRoadUV = vec2(uv.x / ${roadTileX.toFixed(4)}, uv.y / ${Math.max(1e-5, uvScaleV).toFixed(6)});`
+        vec4 _apexWorldP4 = modelMatrix * vec4(transformed, 1.0);
+        vApexRoadWP = _apexWorldP4.xyz;
+        vApexRoadUV = vec2(uv.x / ${roadTileX.toFixed(4)}, uv.y / ${Math.max(1e-5, uvScaleV).toFixed(6)});
+        vApexReflCoord = uPlanarReflMatrix * _apexWorldP4;`
       );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform sampler2D uPlanarReflTex;
+        uniform float uPlanarReflStrength;
+        uniform float uRoadWetness;
+        uniform float uRainIntensity;
+        uniform float uRoadTime;
         varying vec3 vApexRoadWP;
         varying vec2 vApexRoadUV;
+        varying vec4 vApexReflCoord;
         float apexHash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
           p += dot(p, p + 45.32);
@@ -710,6 +753,17 @@ function applyRealWebPAsphaltShader(
           float c = apexHash21(i + vec2(0.0, 1.0));
           float d = apexHash21(i + vec2(1.0, 1.0));
           return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+        vec2 apexComputePuddle(vec2 wpXz, float ru, float wearVal, float wetness) {
+          float pN = apexVNoise(wpXz * 0.11 + 2.1) * 0.56 +
+                     apexVNoise(wpXz * 0.34 - 4.7) * 0.29 +
+                     apexVNoise(wpXz * 0.86 + 9.4) * 0.15;
+          float gutter = smoothstep(0.32, 0.47, abs(ru - 0.5)) * 0.22;
+          float crownDrain = (1.0 - smoothstep(0.0, 0.14, abs(ru - 0.5))) * 0.08;
+          float basin = pN + gutter + wearVal * 0.10 - crownDrain;
+          float damp = smoothstep(0.18, 0.44, basin) * wetness;
+          float puddle = smoothstep(0.46, 0.65, basin) * wetness;
+          return vec2(damp, puddle);
         }`
       )
       .replace(
@@ -748,7 +802,17 @@ function applyRealWebPAsphaltShader(
         // Sunlit/headlight-lit quartz & granite aggregate micro-sparkle flecks
         float _spFade = 1.0 - smoothstep(8.0, 48.0, _camDistR);
         float _sparkle = smoothstep(0.952, 0.991, apexHash21(floor(vApexRoadWP.xz * 28.0))) * _spFade;
-        diffuseColor.rgb += vec3(0.105, 0.100, 0.092) * _sparkle;
+        diffuseColor.rgb += vec3(0.105, 0.100, 0.092) * _sparkle * (1.0 - clamp(uRoadWetness, 0.0, 1.0) * 0.75);
+
+        float _wetAmt = clamp(${isWet ? 'max(0.88, uRoadWetness)' : 'uRoadWetness'}, 0.0, 1.0);
+        vec2 _dpMask = apexComputePuddle(vApexRoadWP.xz, _ru, _wear, _wetAmt);
+        float _damp = _dpMask.x;
+        float _puddle = _dpMask.y;
+
+        // Porous wet bitumen optical darkening (water film IOR ~1.33 reduces diffuse backscatter)
+        if (_wetAmt > 0.005) {
+          diffuseColor.rgb *= mix(1.0, mix(0.50, 0.24, _puddle), _wetAmt);
+        }
 
         float _paintWear = 0.90 + 0.10 * _macroB;
         float _aaU = max(fwidth(_ru), 0.0018);
@@ -770,26 +834,23 @@ function applyRealWebPAsphaltShader(
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.22, 0.26), _anyHousing * 0.85);
 
         ${isWet ? `
-        float _pNoise = apexVNoise(vApexRoadWP.xz * 0.16 + 2.1) * 0.65 + apexVNoise(vApexRoadWP.xz * 0.42 - 4.7) * 0.35;
-        float _damp = smoothstep(0.26, 0.48, _pNoise);
-        float _puddle = smoothstep(0.48, 0.62, _pNoise);
-        diffuseColor.rgb *= mix(0.66, 0.34, _puddle * 0.82 + _damp * 0.18);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.84, 0.90), _subMask * 0.62);
         ` : isSkyway ? `
         // Lighter sunlit polymer/concrete skyway deck + transverse steel expansion joints
-        diffuseColor.rgb = diffuseColor.rgb * 1.30 + vec3(0.026, 0.032, 0.042);
+        diffuseColor.rgb = diffuseColor.rgb * mix(1.30, 0.95, _wetAmt) + vec3(0.026, 0.032, 0.042) * (1.0 - _wetAmt * 0.6);
         float _jDist = abs(fract(_rs / 12.0 + 0.5) - 0.5) * 12.0;
         float _joint = 1.0 - smoothstep(0.03, 0.12, _jDist);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.042, 0.048, 0.060), _joint * 0.82);
 
         float _eDist = min(abs(_ru - 0.045), abs(_ru - 0.955));
         float _eMask = (1.0 - smoothstep(0.0070, 0.0070 + _aaU, _eDist)) * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.96), _eMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.96), _subMask * 0.92);
+        vec3 _paintWhiteS = vec3(0.90, 0.92, 0.96) * mix(1.0, 0.78, _puddle);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _paintWhiteS, _eMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _paintWhiteS, _subMask * 0.92);
 
         float _dash = step(0.18, fract(_rs / 12.0)) * (1.0 - step(0.66, fract(_rs / 12.0)));
         float _cMask = (1.0 - smoothstep(0.0058, 0.0058 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.74, 0.18), _cMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.74, 0.18) * mix(1.0, 0.80, _puddle), _cMask);
         _paintAny = max(_paintAny, max(_eMask, _cMask));
         ` : `
         // Crisp rumble shoulder indentations outside solid white edge lines
@@ -800,8 +861,9 @@ function applyRealWebPAsphaltShader(
         // Crisp high-contrast thermoplastic white shoulder edge stripes + 4-lane dashed dividers
         float _eDist = min(abs(_ru - 0.045), abs(_ru - 0.955));
         float _eMask = (1.0 - smoothstep(0.0070, 0.0070 + _aaU, _eDist)) * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.92, 0.95), _eMask);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.91, 0.93, 0.96), _subMask * 0.94);
+        vec3 _paintWhite = vec3(0.90, 0.92, 0.95) * mix(1.0, 0.76, _puddle);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _paintWhite, _eMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _paintWhite, _subMask * 0.94);
 
         // Center divider lines (double yellow or dashed amber)
         ${isDoubleYellow ? `
@@ -809,12 +871,12 @@ function applyRealWebPAsphaltShader(
           1.0 - smoothstep(0.0046, 0.0046 + _aaU, abs(_ru - 0.489)),
           1.0 - smoothstep(0.0046, 0.0046 + _aaU, abs(_ru - 0.511))
         ) * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.63, 0.07), _dMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.63, 0.07) * mix(1.0, 0.80, _puddle), _dMask);
         _paintAny = max(_paintAny, max(_eMask, _dMask));
         ` : `
         float _dash = step(0.10, fract(_rs / 12.0)) * (1.0 - step(0.56, fract(_rs / 12.0)));
         float _cMask = (1.0 - smoothstep(0.0058, 0.0058 + _aaU, abs(_ru - 0.5))) * _dash * _paintWear;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.66, 0.09), _cMask);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.66, 0.09) * mix(1.0, 0.80, _puddle), _cMask);
         _paintAny = max(_paintAny, max(_eMask, _cMask));
         `}
         `}`
@@ -823,14 +885,64 @@ function applyRealWebPAsphaltShader(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         float _macR = apexVNoise(vApexRoadWP.xz * 0.065 + 19.1);
-        ${isWet ? `
-        float _pNoiseR = apexVNoise(vApexRoadWP.xz * 0.16 + 2.1) * 0.65 + apexVNoise(vApexRoadWP.xz * 0.42 - 4.7) * 0.35;
-        float _pudR = smoothstep(0.45, 0.62, _pNoiseR);
-        roughnessFactor = clamp(mix(0.28 + (_macR - 0.5) * 0.12, 0.045, _pudR), 0.04, 0.50);
-        ` : `
         float _wearR = _wear * 0.18 + _tarCrack * 0.22 + _sparkle * 0.26 + _paintAny * 0.20;
-        roughnessFactor = clamp(roughnessFactor + (_macR - 0.5) * 0.12 - 0.09 - _wearR, 0.36, 0.88);
-        `}`
+        float _dryRough = clamp(roughnessFactor + (_macR - 0.5) * 0.12 - 0.09 - _wearR, 0.36, 0.88);
+        float _wetSurfRough = clamp(mix(0.24 + (_macR - 0.5) * 0.09, 0.036, _puddle), 0.034, 0.44);
+        roughnessFactor = mix(_dryRough, _wetSurfRough, _wetAmt);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (_puddle > 0.02) {
+          // Standing puddle water levels out coarse bitumen micro-facets
+          normal = normalize(mix(normal, nonPerturbedNormal, _puddle * 0.88));
+          // Concentric expanding raindrop impact ripples across puddles during active rain
+          if (uRainIntensity > 0.02) {
+            float _ripFade = (1.0 - smoothstep(8.0, 38.0, length(vViewPosition))) * _puddle * uRainIntensity;
+            if (_ripFade > 0.005) {
+              vec2 _ripAcc = vec2(0.0);
+              for (int _ri = 0; _ri < 2; _ri++) {
+                float _fi = float(_ri);
+                vec2 _rUv = vApexRoadWP.xz * (2.2 + _fi * 1.1) + _fi * 13.7;
+                vec2 _cell = floor(_rUv);
+                vec2 _f = fract(_rUv) - 0.5;
+                float _rnd = apexHash21(_cell + _fi * 7.1);
+                vec2 _center = (vec2(_rnd, fract(_rnd * 17.3)) - 0.5) * 0.42;
+                float _age = fract(uRoadTime * (1.35 + _rnd * 0.55) + _rnd);
+                float _d = length(_f - _center);
+                float _ring = sin((_d - _age * 0.46) * 52.0) * exp(-abs(_d - _age * 0.46) * 26.0) * (1.0 - _age);
+                vec2 _dir = _d > 1e-4 ? (_f - _center) / _d : vec2(0.0);
+                _ripAcc += _dir * _ring;
+              }
+              normal = normalize(normal + vec3(_ripAcc.x, _ripAcc.y, 0.0) * (_ripFade * 0.34));
+            }
+          }
+        }`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        if (uPlanarReflStrength > 0.005 && _wetAmt > 0.015 && vApexReflCoord.w > 0.05) {
+          vec2 _pUv = vApexReflCoord.xy / vApexReflCoord.w;
+          if (_pUv.x > 0.001 && _pUv.x < 0.999 && _pUv.y > 0.001 && _pUv.y < 0.999) {
+            vec2 _nPerturb = (normal.xy - nonPerturbedNormal.xy) * mix(0.055, 0.012, _puddle);
+            float _scatter = mix(0.013, 0.0008, _puddle);
+            vec3 _r0 = texture2D(uPlanarReflTex, clamp(_pUv + _nPerturb, 0.002, 0.998)).rgb;
+            vec3 _r1 = texture2D(uPlanarReflTex, clamp(_pUv + _nPerturb + vec2(0.0, _scatter), 0.002, 0.998)).rgb;
+            vec3 _r2 = texture2D(uPlanarReflTex, clamp(_pUv + _nPerturb - vec2(0.0, _scatter), 0.002, 0.998)).rgb;
+            vec3 _planarCol = mix((_r0 * 0.46 + _r1 * 0.27 + _r2 * 0.27), _r0, _puddle);
+            if (_planarCol.r >= 0.0 && _planarCol.g >= 0.0 && _planarCol.b >= 0.0) {
+              float _ndv = clamp(dot(nonPerturbedNormal, normalize(vViewPosition)), 0.0, 1.0);
+              float _fres = 0.04 + 0.96 * pow(1.0 - _ndv, 4.0);
+              float _wMix = clamp(
+                uPlanarReflStrength * (_puddle * 0.92 + _damp * 0.56 + _wetAmt * 0.16) * mix(0.36, 1.0, _fres),
+                0.0,
+                0.92
+              );
+              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, _planarCol, _wMix);
+            }
+          }
+        }`
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -851,7 +963,7 @@ function applyRealWebPAsphaltShader(
             vec3(0.75, 0.94, 1.25) * _laneLed +
             vec3(1.35, 0.76, 0.12) * _medLed +
             vec3(1.25, 0.15, 0.12) * _edgeLed
-          ) * _studGlowFade * ${isWet ? '1.35' : '0.92'};
+          ) * _studGlowFade * mix(${isWet ? '1.35' : '0.92'}, 1.42, clamp(uRoadWetness, 0.0, 1.0));
         }`
       );
   };
@@ -1726,9 +1838,11 @@ function createTerrainHeightEvaluator(
         ? 152
         : trackId === 'pacific_horizon'
           ? 132
-          : isUrban
-            ? 34
-            : 158;
+          : trackId === 'tokyo_neon_bay'
+            ? 8
+            : isUrban
+              ? 24
+              : 158;
 
   const evaluate = (
     x: number,
@@ -3236,12 +3350,17 @@ function buildCanyonGallery(
 
 export function buildTrack(
   trackId: TrackId,
-  quality: QualityConfig = getQualityConfig('balanced')
+  quality: QualityConfig = getQualityConfig('medium'),
+  planarUniforms?: PlanarRoadReflectionUniforms
 ): BuiltTrack {
   const def = getTrackDef(trackId);
   const res = createResourceTracker();
   const group = new THREE.Group();
   group.name = `ApexTrack_${trackId}`;
+
+  let activeTod: TimeOfDay = 'day';
+  let activeWeather: WeatherMode = 'clear';
+  const isUrbanTrack = trackId === 'tokyo_neon_bay' || trackId === 'yas_grand_circuit';
 
   const { samples, visualSamples, totalLength, finishS, stepLen, isClosedLoop, cfg } = generateSamples(trackId);
   const castShadow = quality.shadowEnabled;
@@ -3368,16 +3487,23 @@ export function buildTrack(
 
     if (baseSurface === 'asphalt') {
       if (absD > halfW - 0.15) {
-        if (trackId === 'pacific_horizon' && absD > halfW + 1.15) {
+        if (isUrbanTrack) {
+          surface = activeWeather === 'rain' && !inTunnel ? 'wet_asphalt' : 'asphalt';
+        } else if (trackId === 'pacific_horizon' && absD > halfW + 1.15) {
           surface = 'sand';
         } else if (absD <= halfW + 1.25) {
           surface = 'gravel';
         } else {
           surface = 'dirt';
         }
-      } else if (sEff >= cfg.wetRange[0] && sEff <= cfg.wetRange[1] && absD <= halfW) {
+      } else if (
+        (activeWeather === 'rain' && !inTunnel) ||
+        (sEff >= cfg.wetRange[0] && sEff <= cfg.wetRange[1] && absD <= halfW)
+      ) {
         surface = 'wet_asphalt';
       }
+    } else if (baseSurface === 'skyway' && activeWeather === 'rain' && !inTunnel) {
+      surface = 'wet_asphalt';
     }
 
     let onKerb = false;
@@ -3437,7 +3563,7 @@ export function buildTrack(
   const dirtUvV = isClosedLoop ? Math.round(totalLength * 0.15) / totalLength : 0.15;
   const railUvV = isClosedLoop ? Math.round(totalLength * 0.28) / totalLength : 0.28;
 
-  // Calibrated PBR Materials using real WebP photographic maps
+  // Calibrated PBR Materials using real WebP photographic maps + live Planar Reflection support
   const asphaltMat = trackMat(res, new THREE.MeshStandardMaterial({
     map: realTex.asphaltRoadAlbedo,
     normalMap: realTex.asphaltRoadNormal,
@@ -3445,10 +3571,10 @@ export function buildTrack(
     roughnessMap: realTex.asphaltRoadRough,
     roughness: 1.0,
     metalness: 0.02,
-    envMapIntensity: 0.34,
+    envMapIntensity: 0.38,
     side: THREE.DoubleSide
   }));
-  applyRealWebPAsphaltShader(asphaltMat, 'road', cfg.dividerStyle, roadTileX, asphaltUvV);
+  applyRealWebPAsphaltShader(asphaltMat, 'road', cfg.dividerStyle, roadTileX, asphaltUvV, planarUniforms);
 
   const skywayMat = trackMat(res, new THREE.MeshStandardMaterial({
     map: realTex.asphaltRoadAlbedo,
@@ -3457,10 +3583,10 @@ export function buildTrack(
     roughnessMap: realTex.asphaltRoadRough,
     roughness: 1.0,
     metalness: 0.05,
-    envMapIntensity: 0.45,
+    envMapIntensity: 0.48,
     side: THREE.DoubleSide
   }));
-  applyRealWebPAsphaltShader(skywayMat, 'skyway', cfg.dividerStyle, roadTileX, asphaltUvV);
+  applyRealWebPAsphaltShader(skywayMat, 'skyway', cfg.dividerStyle, roadTileX, asphaltUvV, planarUniforms);
 
   // Smooth vertex-alpha wet sea-spray overlay material (zero hard rectangular edge cutoff!)
   const wetMat = trackMat(res, new THREE.MeshStandardMaterial({
@@ -3478,7 +3604,7 @@ export function buildTrack(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1
   }));
-  applyRealWebPAsphaltShader(wetMat, 'wet', cfg.dividerStyle, 1.0, 0.055);
+  applyRealWebPAsphaltShader(wetMat, 'wet', cfg.dividerStyle, 1.0, 0.055, planarUniforms);
   // Inject smooth longitudinal wet fade from custom `aWetFade` vertex attribute
   const prevWetCompile = wetMat.onBeforeCompile.bind(wetMat);
   const prevWetKey = wetMat.customProgramCacheKey.bind(wetMat);
@@ -3493,18 +3619,33 @@ export function buildTrack(
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= clamp(vWetFade, 0.0, 1.0);');
   };
 
-  // Cohesive sunlit dry Mediterranean soil/gravel shoulder matching terrain directly beside road!
-  const dirtMat = trackMat(res, new THREE.MeshStandardMaterial({
-    color: 0xe6dac5,
-    map: realTex.mountainGroundAlbedo,
-    normalMap: realTex.mountainGroundNormal,
-    normalScale: new THREE.Vector2(0.72, 0.72),
-    roughnessMap: realTex.mountainGroundRough,
-    roughness: 1.0,
-    metalness: 0.01,
-    envMapIntensity: 0.24,
-    side: THREE.DoubleSide
-  }));
+  // Roadside shoulder material: paved dark granite/concrete apron in urban cities vs natural soil/snow in wild biomes!
+  const dirtMat = trackMat(
+    res,
+    isUrbanTrack
+      ? new THREE.MeshStandardMaterial({
+          color: trackId === 'tokyo_neon_bay' ? 0x434c59 : 0xcfc4b0,
+          map: concreteTex.map,
+          normalMap: concreteTex.normalMap,
+          normalScale: new THREE.Vector2(0.85, 0.85),
+          roughnessMap: concreteTex.roughnessMap,
+          roughness: 0.88,
+          metalness: 0.05,
+          envMapIntensity: 0.32,
+          side: THREE.DoubleSide
+        })
+      : new THREE.MeshStandardMaterial({
+          color: trackId === 'alpine_snow_pass' ? 0xe8f0fa : 0xe6dac5,
+          map: realTex.mountainGroundAlbedo,
+          normalMap: realTex.mountainGroundNormal,
+          normalScale: new THREE.Vector2(0.72, 0.72),
+          roughnessMap: realTex.mountainGroundRough,
+          roughness: 1.0,
+          metalness: 0.01,
+          envMapIntensity: 0.24,
+          side: THREE.DoubleSide
+        })
+  );
 
   const kerbMat = trackMat(res, new THREE.MeshStandardMaterial({
     map: kerbTex.map,
@@ -3627,12 +3768,18 @@ export function buildTrack(
   }));
 
   // 1) Continuous Crowned PBR Roadways (visualSamples seamlessly closes loop / adds 200m rear approach!)
-  group.add(buildCrownedRoadRibbon(res, visualSamples, (s) => s.surface === 'asphalt', asphaltMat, 0, 1.0, asphaltUvV, true, false, roadTileX));
-  group.add(buildCrownedRoadRibbon(res, visualSamples, (s) => s.surface === 'skyway', skywayMat, 0, 1.0, asphaltUvV, true, false, roadTileX));
+  const mainAsphaltRibbon = buildCrownedRoadRibbon(res, visualSamples, (s) => s.surface === 'asphalt', asphaltMat, 0, 1.0, asphaltUvV, true, false, roadTileX);
+  const skywayRibbon = buildCrownedRoadRibbon(res, visualSamples, (s) => s.surface === 'skyway', skywayMat, 0, 1.0, asphaltUvV, true, false, roadTileX);
+  group.add(mainAsphaltRibbon);
+  group.add(skywayRibbon);
+  const roadMeshes: THREE.Object3D[] = [mainAsphaltRibbon, skywayRibbon];
 
   // Wet coastal sea-spray specular sheen with smooth fade-in / fade-out
   const wetMesh = buildWetOverlayRibbon(res, visualSamples, cfg.wetRange[0], cfg.wetRange[1], cfg.wetVisualFade, wetMat);
-  if (wetMesh) group.add(wetMesh);
+  if (wetMesh) {
+    group.add(wetMesh);
+    roadMeshes.push(wetMesh);
+  }
 
   // Glowing cyan boost chevron pads on coastal viaduct & approach
   group.add(buildCrownedRoadRibbon(res, samples, (s) => s.isBoost, boostMat, 0.04, 0.56, 0.16, false));
@@ -3992,7 +4139,7 @@ export function buildTrack(
   }
 
   // 7) Tightly Fitted Erosion-Sculpted Tri-Planar Terrain + Seamless Embankment Skirts + Subdivided Wave Ocean
-  const safeTrenchR = quality.preset === 'performance' ? 76.0 : 56.0;
+  const safeTrenchR = quality.preset === 'low' ? 76.0 : 56.0;
   const { evaluate: evalTerrain, bounds } = createTerrainHeightEvaluator(visualSamples, cfg, trackId, safeTrenchR);
   const segX =
     density < 0.7
@@ -4349,34 +4496,55 @@ export function buildTrack(
     }
   }
 
-  // 10) Street Lamps along start paddock, rear approach, coastal viaduct & finish promenade
+  // 10) Street Lamps: full-route avenue lighting on urban streets + paddock/viaduct/finish on natural tracks
   const lampSites: Array<{ smp: TrackSample; side: -1 | 1 }> = [];
-  const sLampStart = isClosedLoop ? 10 : -REAR_EXTENSION_LEN + 18;
-  for (let s = sLampStart; s <= 118; s += 26) {
-    const smp = sampleVisualAt(s);
-    if (s < 14 || s > 74) lampSites.push({ smp, side: 1 });
-    lampSites.push({ smp, side: -1 });
+  const lampHeadPositions: THREE.Vector3[] = [];
+  let lampEmissiveMatRef: THREE.MeshStandardMaterial | null = null;
+  let naturalLampCones: ReturnType<typeof createInstancedStreetlampCones> | null = null;
+
+  if (isUrbanTrack) {
+    const sUrbanStart = isClosedLoop ? 12 : -REAR_EXTENSION_LEN + 20;
+    const sUrbanEnd = isClosedLoop ? totalLength - 14 : totalLength - 36;
+    const lampStep = density < 0.6 ? 48 : 34;
+    for (let s = sUrbanStart; s <= sUrbanEnd; s += lampStep) {
+      if (s >= cfg.tunnelRange[0] - 8 && s <= cfg.tunnelRange[1] + 8) continue;
+      const smp = sampleVisualAt(s);
+      if (smp.inTunnel) continue;
+      if ((s < 14 || s > 74) && (s < finishS - 28 || s > finishS + 20)) {
+        lampSites.push({ smp, side: 1 });
+      }
+      lampSites.push({ smp, side: -1 });
+    }
+  } else {
+    const sLampStart = isClosedLoop ? 10 : -REAR_EXTENSION_LEN + 18;
+    for (let s = sLampStart; s <= 118; s += 26) {
+      const smp = sampleVisualAt(s);
+      if (s < 14 || s > 74) lampSites.push({ smp, side: 1 });
+      lampSites.push({ smp, side: -1 });
+    }
+    for (let s = skyStart + 60; s <= skyEnd - 60; s += 68) {
+      const smp = sampleAt(s);
+      lampSites.push({ smp, side: -1 }, { smp, side: 1 });
+    }
+    const sLampFinEnd = isClosedLoop ? totalLength - 18 : totalLength - 60;
+    for (let s = finishS - 180; s <= sLampFinEnd; s += 28) {
+      const smp = sampleAt(s);
+      if (s < finishS - 30 || s > finishS + 20) lampSites.push({ smp, side: 1 });
+      lampSites.push({ smp, side: -1 });
+    }
   }
-  for (let s = skyStart + 60; s <= skyEnd - 60; s += 68) {
-    const smp = sampleAt(s);
-    lampSites.push({ smp, side: -1 }, { smp, side: 1 });
-  }
-  const sLampFinEnd = isClosedLoop ? totalLength - 18 : totalLength - 60;
-  for (let s = finishS - 180; s <= sLampFinEnd; s += 28) {
-    const smp = sampleAt(s);
-    if (s < finishS - 30 || s > finishS + 20) lampSites.push({ smp, side: 1 });
-    lampSites.push({ smp, side: -1 });
-  }
+
   if (lampSites.length > 0) {
     const lampPoleGeo = trackGeo(res, new THREE.CylinderGeometry(0.11, 0.16, 7.2, 7));
     const lampArmGeo = trackGeo(res, new THREE.BoxGeometry(2.6, 0.12, 0.14));
     const lampHeadGeo = trackGeo(res, new THREE.BoxGeometry(0.95, 0.14, 0.36));
     const lampEmissiveMat = trackMat(res, new THREE.MeshStandardMaterial({
       color: 0xfffbeb,
-      emissive: 0xfde68a,
-      emissiveIntensity: 1.25,
+      emissive: 0xffe09e,
+      emissiveIntensity: 0.25,
       roughness: 0.2
     }));
+    lampEmissiveMatRef = lampEmissiveMat;
 
     const poles = new THREE.InstancedMesh(lampPoleGeo, darkSteelMat, lampSites.length);
     const arms = new THREE.InstancedMesh(lampArmGeo, darkSteelMat, lampSites.length);
@@ -4398,14 +4566,21 @@ export function buildTrack(
       dummy.updateMatrix();
       arms.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.copy(smp.pos).addScaledVector(smp.right, side * (baseX - 2.35)).addScaledVector(smp.up, 7.02);
+      const headPos = smp.pos.clone().addScaledVector(smp.right, side * (baseX - 2.35)).addScaledVector(smp.up, 7.02);
+      dummy.position.copy(headPos);
       dummy.updateMatrix();
       heads.setMatrixAt(i, dummy.matrix);
+      lampHeadPositions.push(headPos);
     });
     poles.instanceMatrix.needsUpdate = true;
     arms.instanceMatrix.needsUpdate = true;
     heads.instanceMatrix.needsUpdate = true;
     group.add(poles, arms, heads);
+
+    if (!isUrbanTrack && quality.volumetricBeams && lampHeadPositions.length > 0) {
+      naturalLampCones = createInstancedStreetlampCones(lampHeadPositions, 0xffe4b8, 7.02, 5.2);
+      group.add(naturalLampCones.mesh);
+    }
   }
 
   // 11) Chevron Curve Warning Signs (>>>) & Distance Countdown Boards (500M / 300M / 150M / FINISH)
@@ -4476,9 +4651,9 @@ export function buildTrack(
   batcher.flush(res, group);
 
   const lenScale = THREE.MathUtils.clamp(totalLength / 4800, 1.0, 1.85);
-  const isUrbanSkyline = trackId === 'tokyo_neon_bay' || trackId === 'yas_grand_circuit';
+  const isUrbanSkyline = isUrbanTrack;
 
-  // 12) Fractured Angular Canyon Rock Crags & Roadside Boulders (REAL WebP cliff_rock PBR!)
+  // 12) Fractured Angular Canyon Rock Crags & Roadside Boulders (suppressed in downtown Tokyo city blocks!)
   const cliffMat = trackMat(res, new THREE.MeshStandardMaterial({
     color:
       trackId === 'alpine_snow_pass'
@@ -4504,7 +4679,7 @@ export function buildTrack(
 
   const cragGeoA = buildFracturedRockGeometry(res, 1, 2, 0.78, 1.35);
   const cragGeoB = buildFracturedRockGeometry(res, 2, 1, 0.72, 1.20);
-  const cragMult = isUrbanSkyline ? 0.22 : lenScale;
+  const cragMult = trackId === 'tokyo_neon_bay' ? 0.0 : isUrbanSkyline ? 0.10 : lenScale;
   const cragCountTotal = Math.round(78 * density * cragMult);
   const cragInstA = new THREE.InstancedMesh(cragGeoA, cliffMat, Math.max(1, Math.ceil(cragCountTotal * 0.52)));
   const cragInstB = new THREE.InstancedMesh(cragGeoB, cliffMat, Math.max(1, cragCountTotal - Math.ceil(cragCountTotal * 0.52)));
@@ -4587,7 +4762,7 @@ export function buildTrack(
 
   // Roadside Sunlit Stratified Rock Ledge Layer framing curves tightly
   const ledgeGeo = buildStratifiedRockLedgeGeometry(res, 5, 0.62);
-  const ledgeCount = Math.round(74 * density * (isUrbanSkyline ? 0.12 : lenScale));
+  const ledgeCount = Math.round(74 * density * (trackId === 'tokyo_neon_bay' ? 0.0 : isUrbanSkyline ? 0.06 : lenScale));
   const ledgeInst = new THREE.InstancedMesh(ledgeGeo, cliffMat, Math.max(1, ledgeCount));
   let placedLedges = 0;
   for (let i = 0; i < ledgeCount * 3.2 && placedLedges < ledgeCount; i++) {
@@ -4637,7 +4812,7 @@ export function buildTrack(
 
   // Angular fractured roadside gravel rocks & boulders hugging outside-of-guardrail verge
   const boulderGeo = buildFracturedRockGeometry(res, 3, 1, 0.54, 1.05);
-  const boulderCount = Math.round(165 * density * (isUrbanSkyline ? 0.18 : lenScale));
+  const boulderCount = Math.round(165 * density * (trackId === 'tokyo_neon_bay' ? 0.0 : isUrbanSkyline ? 0.08 : lenScale));
   const boulderInst = new THREE.InstancedMesh(boulderGeo, cliffMat, Math.max(1, boulderCount));
   let placedBoulders = 0;
   for (let i = 0; i < boulderCount * 3.0 && placedBoulders < boulderCount; i++) {
@@ -4678,107 +4853,29 @@ export function buildTrack(
   boulderInst.instanceMatrix.needsUpdate = true;
   group.add(boulderInst);
 
-  // 12b) Futuristic Illuminated Glass Skyscrapers & Architectural Cyber-Towers (Tokyo Neon Bay & Yas Grand Circuit — 2 DCs!)
+  // 12b) Next-Gen Architectural Urban City District (Curbs, Sidewalks, Storm Drains, 3 PBR Facade Archetypes,
+  //      Ground-Floor Storefronts, Extruded Balconies, Highway Sign Gantries, Traffic Signals & Lamp Cones)
+  let urbanDistrict: UrbanDistrictHandle | null = null;
   if (isUrbanSkyline) {
-    const { canvas: twCanvas, ctx: twCtx } = makeCanvas(256, 512);
-    twCtx.fillStyle = trackId === 'tokyo_neon_bay' ? '#0b1426' : '#132033';
-    twCtx.fillRect(0, 0, 256, 512);
-    for (let fy = 8; fy < 504; fy += 14) {
-      twCtx.fillStyle = 'rgba(148, 163, 184, 0.18)';
-      twCtx.fillRect(0, fy - 2, 256, 2);
-      for (let wx = 8; wx < 248; wx += 18) {
-        const hSeed = seededHash2D(wx, fy, trackId === 'tokyo_neon_bay' ? 9103 : 9241);
-        if (hSeed > 0.34) {
-          twCtx.fillStyle =
-            trackId === 'tokyo_neon_bay'
-              ? hSeed > 0.82
-                ? '#38bdf8'
-                : hSeed > 0.58
-                  ? '#fef08a'
-                  : '#93c5fd'
-              : hSeed > 0.72
-                ? '#fde68a'
-                : '#e0f2fe';
-          twCtx.fillRect(wx, fy, 12, 9);
-        }
-      }
-    }
-    const facadeTex = new THREE.CanvasTexture(twCanvas);
-    facadeTex.colorSpace = THREE.SRGBColorSpace;
-    facadeTex.wrapS = THREE.RepeatWrapping;
-    facadeTex.wrapT = THREE.RepeatWrapping;
-    trackTex(res, facadeTex);
-
-    const towerMat = trackMat(res, new THREE.MeshStandardMaterial({
-      map: facadeTex,
-      emissiveMap: facadeTex,
-      emissive: new THREE.Color(trackId === 'tokyo_neon_bay' ? 0x7dd3fc : 0xfde68a),
-      emissiveIntensity: trackId === 'tokyo_neon_bay' ? 0.52 : 0.34,
-      roughness: 0.24,
-      metalness: 0.72,
-      envMapIntensity: 1.25
-    }));
-    applyVolumetricHaze(towerMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
-
-    const crownLedColor = trackId === 'tokyo_neon_bay' ? 0x22d3ee : 0xf59e0b;
-    const towerCrownMat = trackMat(res, new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: crownLedColor,
-      emissiveIntensity: 1.75,
-      roughness: 0.2
-    }));
-
-    const towerGeo = trackGeo(res, new THREE.BoxGeometry(1, 1, 1));
-    const towerCount = Math.round((trackId === 'tokyo_neon_bay' ? 135 : 82) * Math.max(0.65, density));
-    const towerInst = new THREE.InstancedMesh(towerGeo, towerMat, towerCount);
-    const crownInst = new THREE.InstancedMesh(towerGeo, towerCrownMat, towerCount);
-    let placedTowers = 0;
-
-    for (let i = 0; i < towerCount * 3.8 && placedTowers < towerCount; i++) {
-      const r1 = seededHash2D(i, 1, 9311);
-      const r2 = seededHash2D(i, 2, 9323);
-      const r3 = seededHash2D(i, 3, 9337);
-      const sPos = 60 + r1 * (totalLength - 120);
-      const smp = sampleAt(sPos);
-      if (smp.inTunnel) continue;
-      const side: -1 | 1 = i % 2 === 0 ? 1 : -1;
-      // Keep open bay vista on ocean side along viaduct, while lining city side & distant harbor skyline
-      if (smp.surface === 'skyway' && side === cfg.coastSide && r2 < 0.76) continue;
-
-      const bw = 18 + r2 * 18;
-      const bd = 18 + r3 * 18;
-      const bh = trackId === 'tokyo_neon_bay' ? 42 + Math.pow(r3, 1.3) * 118 : 34 + Math.pow(r2, 1.4) * 86;
-      const minClear = smp.width * 0.5 + smp.shoulderWidth + Math.max(bw, bd) * 0.75 + 22.0;
-      const dist = minClear + r2 * 135.0;
-      const p = smp.pos.clone().addScaledVector(smp.right, side * dist);
-      const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
-      if (roadDist < minClear - 2.0) continue;
-      if (terrY < OCEAN_LEVEL_Y + 1.2) continue;
-
-      const baseFloor = Math.min(terrY, smp.pos.y) - 6.0;
-      const roadYaw = Math.atan2(smp.tangent.x, smp.tangent.z);
-      dummy.position.set(p.x, baseFloor + bh * 0.5, p.z);
-      dummy.rotation.set(0, roadYaw + (r1 > 0.5 ? 0 : Math.PI * 0.25), 0);
-      dummy.scale.set(bw, bh, bd);
-      dummy.updateMatrix();
-      towerInst.setMatrixAt(placedTowers, dummy.matrix);
-
-      dummy.position.set(p.x, baseFloor + bh + 0.65, p.z);
-      dummy.scale.set(bw + 0.8, 1.15, bd + 0.8);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(placedTowers, dummy.matrix);
-      placedTowers++;
-    }
-    towerInst.count = placedTowers;
-    crownInst.count = placedTowers;
-    towerInst.castShadow = castShadow && quality.preset === 'quality';
-    towerInst.receiveShadow = true;
-    towerInst.instanceMatrix.needsUpdate = true;
-    crownInst.instanceMatrix.needsUpdate = true;
-    group.add(towerInst, crownInst);
+    urbanDistrict = buildUrbanDistrict({
+      trackId,
+      group,
+      visualSamples,
+      sampleVisualAt,
+      evalTerrain,
+      totalLength,
+      finishS,
+      isClosedLoop,
+      coastSide: cfg.coastSide,
+      skywayRange: cfg.skywayRange,
+      tunnelRange: cfg.tunnelRange,
+      fogColor: def.fogColor,
+      quality,
+      lampHeadPositions
+    });
   }
 
-  // 13) Realistic Multi-Branch Alpha-Cutout Conifer Pine Forest (2 InstancedMesh DCs!)
+  // 13) Realistic Multi-Branch Alpha-Cutout Conifer Pine Forest (natural biomes; replaced by sidewalk street trees in Tokyo!)
   const { trunkGeo, crownGeo } = buildRealisticPineGeometry(res);
   const trunkMat = trackMat(res, new THREE.MeshStandardMaterial({
     color: trackId === 'alpine_snow_pass' ? 0xdbe6f2 : 0xffffff,
@@ -4809,7 +4906,7 @@ export function buildTrack(
   applyFoliageSSS(leavesMat, quality.foliageSSS, cfg.treeSSS);
   applyVolumetricHaze(leavesMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
 
-  const treeMult = trackId === 'tokyo_neon_bay' ? 0.16 : trackId === 'yas_grand_circuit' ? 0.32 : lenScale;
+  const treeMult = trackId === 'tokyo_neon_bay' ? 0.0 : trackId === 'yas_grand_circuit' ? 0.14 : lenScale;
   const treeCount = Math.round(480 * density * treeMult);
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, treeCount));
   const leaves = new THREE.InstancedMesh(crownGeo, leavesMat, Math.max(1, treeCount));
@@ -4830,11 +4927,11 @@ export function buildTrack(
     const smp = sampleVisualAt(sPos);
     if (smp.inTunnel || smp.surface === 'skyway') continue;
     const side: -1 | 1 = i % 2 === 0 ? 1 : -1;
-    const minDist = smp.width * 0.5 + smp.shoulderWidth + (nearPaddock(sPos) ? 24 : 5.8);
+    const minDist = smp.width * 0.5 + smp.shoulderWidth + (nearPaddock(sPos) ? 24 : isUrbanSkyline ? 46 : 5.8);
     const dist = minDist + r2 * 48;
     const p = smp.pos.clone().addScaledVector(smp.right, side * dist);
     const { h: terrY, roadDist } = evalTerrain(p.x, p.z);
-    if (roadDist < smp.width * 0.5 + smp.shoulderWidth + 4.8) continue;
+    if (roadDist < smp.width * 0.5 + smp.shoulderWidth + (isUrbanSkyline ? 44 : 4.8)) continue;
     if (terrY < OCEAN_LEVEL_Y + 3.2) continue;
     if (terrY > smp.pos.y + 32.0 || terrY < smp.pos.y - 10.0) continue;
 
@@ -4856,13 +4953,13 @@ export function buildTrack(
   }
   trunks.count = placedTrees;
   leaves.count = placedTrees;
-  leaves.castShadow = castShadow && quality.preset !== 'performance';
+  leaves.castShadow = castShadow && quality.preset !== 'low';
   leaves.receiveShadow = true;
   trunks.instanceMatrix.needsUpdate = true;
   leaves.instanceMatrix.needsUpdate = true;
   group.add(trunks, leaves);
 
-  // 13b) Instanced Roadside Mediterranean Dry Grass & Coastal Sage Scrub Tufts (1 single DC!)
+  // 13b) Instanced Roadside Mediterranean Dry Grass & Coastal Sage Scrub Tufts (natural biomes only)
   const grassGeo = buildCrossedGrassTuftGeometry(res);
   const grassMat = trackMat(res, new THREE.MeshStandardMaterial({
     color:
@@ -4883,7 +4980,7 @@ export function buildTrack(
   applyFoliageSSS(grassMat, quality.foliageSSS, cfg.treeSSS);
   applyVolumetricHaze(grassMat, quality.volumetricFog, def.fogColor, SUN_DIR_DEFAULT);
 
-  const grassCount = Math.round(780 * density * (isUrbanSkyline ? 0.30 : lenScale));
+  const grassCount = Math.round(780 * density * (trackId === 'tokyo_neon_bay' ? 0.0 : isUrbanSkyline ? 0.10 : lenScale));
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, Math.max(1, grassCount));
   let placedGrass = 0;
   for (let i = 0; i < grassCount * 3.2 && placedGrass < grassCount; i++) {
@@ -5090,12 +5187,13 @@ export function buildTrack(
 
   const smokeDummy = new THREE.Object3D();
 
-  // Animated update hook (balloons, pink flares, ocean caustics, boost pads, radar LEDs, smashables)
+  // Animated update hook (balloons, pink flares, ocean caustics, boost pads, radar LEDs, smashables, urban beacons)
   const updateDecor = (time: number, dt: number) => {
     oceanHandle.update(time);
     pineWindUniform.value = time;
     grassWindUniform.value = time;
     boostChevTex.offset.y = -(time * 1.45) % 1;
+    urbanDistrict?.update(time);
     // Subtle pulsing radar cyan flash & drift arch amber beacon
     const radarPulse = 0.75 + Math.pow(Math.max(0, Math.sin(time * 5.2)), 4) * 2.15;
     radarLedMat.emissiveIntensity = radarPulse;
@@ -5304,8 +5402,44 @@ export function buildTrack(
     }
   };
 
-  const setTimeOfDay = (sunDir: THREE.Vector3, sunColor: number, skyHorizon: number, fogColor: number): void => {
+  let lastSunDir = SUN_DIR_DEFAULT.clone();
+  let lastFogColor = def.fogColor;
+
+  const syncLampAndUrbanMood = (): void => {
+    const isNight = activeTod === 'night';
+    const isDusk = activeTod === 'sunset' || activeTod === 'sunrise';
+    const isRain = activeWeather === 'rain';
+    if (lampEmissiveMatRef) {
+      lampEmissiveMatRef.emissiveIntensity = isNight
+        ? 2.45
+        : isDusk
+          ? 1.38
+          : isRain
+            ? 0.72
+            : 0.18;
+    }
+    if (naturalLampCones) {
+      naturalLampCones.setOpacity(
+        isNight ? (isRain ? 0.92 : 0.68) : isDusk ? 0.25 : isRain ? 0.15 : 0.0
+      );
+    }
+    urbanDistrict?.setMood(activeTod, activeWeather, lastFogColor, lastSunDir);
+  };
+
+  const setTimeOfDay = (
+    sunDir: THREE.Vector3,
+    sunColor: number,
+    skyHorizon: number,
+    fogColor: number,
+    tod?: TimeOfDay,
+    weather?: WeatherMode
+  ): void => {
     const dir = sunDir.clone().normalize();
+    lastSunDir.copy(dir);
+    lastFogColor = fogColor;
+    if (tod) activeTod = tod;
+    if (weather) activeWeather = weather;
+
     applyVolumetricHaze(groundMat, quality.volumetricFog, fogColor, dir);
     applyVolumetricHaze(cliffMat, quality.volumetricFog, fogColor, dir);
     applyVolumetricHaze(leavesMat, quality.volumetricFog, fogColor, dir);
@@ -5315,11 +5449,20 @@ export function buildTrack(
     if (typeof setLightFn === 'function') {
       (setLightFn as (d: THREE.Vector3, c: number, h: number) => void).call(oceanHandle, dir, sunColor, skyHorizon);
     }
+    syncLampAndUrbanMood();
   };
 
+  const setWeather = (weather: WeatherMode): void => {
+    activeWeather = weather;
+    syncLampAndUrbanMood();
+  };
+
+  syncLampAndUrbanMood();
   updateDecor(0.01, 0);
 
   const dispose = () => {
+    urbanDistrict?.dispose();
+    naturalLampCones?.dispose();
     for (const geo of res.geometries) geo.dispose();
     for (const mat of res.materials) mat.dispose();
     for (const tex of res.textures) tex.dispose();
@@ -5328,6 +5471,7 @@ export function buildTrack(
   return {
     id: trackId,
     group,
+    roadMeshes,
     totalLength,
     finishS,
     isClosedLoop,
@@ -5340,6 +5484,7 @@ export function buildTrack(
     worldEvents,
     setVisualStage,
     setTimeOfDay,
+    setWeather,
     updateDecor,
     dispose
   };

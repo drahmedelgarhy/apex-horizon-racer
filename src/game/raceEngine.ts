@@ -4,9 +4,11 @@ import { buildCarMesh, type BuiltCarRig } from './carMesh';
 import {
   computeCarStats,
   createAICarForPI,
+  createPresetCarForChassis,
   getChassisDef,
   getTrackDef,
   type CarBuild,
+  type ChassisId,
   type TrackId
 } from './catalog';
 import { DebugTelemetryOverlay } from './debugTelemetry';
@@ -31,8 +33,14 @@ import {
   getTimeOfDayLighting,
   setupAtmosphere,
   type TimeOfDay,
-  type TimeOfDayLighting
+  type TimeOfDayLighting,
+  type WeatherMode
 } from './pbrMaterials';
+import {
+  AtmosphericRainSystem,
+  createVolumetricLightCone,
+  PlanarRoadReflector
+} from './planarReflection';
 import {
   getQualityConfig,
   PerformanceMonitor,
@@ -44,7 +52,7 @@ import { buildTrack, type BuiltTrack } from './trackBuilder';
 import { VehiclePhysics, type HandlingMode, type VehicleStepOutput } from './vehiclePhysics';
 import { DrivingVFX } from './vfx';
 
-export type CameraMode = 'chase' | 'close' | 'hood' | 'cockpit';
+export type CameraMode = 'chase' | 'close' | 'hood' | 'cockpit' | 'showcase';
 export type DriveMode = 'race' | 'freeroam';
 export type AIPersonalityId = 'balanced' | 'aggressive' | 'defensive' | 'technical' | 'high_speed';
 
@@ -76,7 +84,8 @@ export const CAMERA_MODE_LABELS: Record<CameraMode, string> = {
   chase: 'خلفية',
   close: 'قريبة',
   hood: 'الكبوت',
-  cockpit: 'المقصورة'
+  cockpit: 'المقصورة',
+  showcase: 'سينمائية'
 };
 
 export interface OnlinePeerSpec {
@@ -117,6 +126,7 @@ export interface PeerTelemetry {
 export interface RaceHUDState {
   mode: DriveMode;
   timeOfDay: TimeOfDay;
+  weather: WeatherMode;
   phase: 'countdown' | 'racing' | 'finished';
   countdownNum: number;
   lightsLit: number; // 0..5 red F1 start lights; 6 = GO green
@@ -240,9 +250,20 @@ interface RivalActor {
   labelEl: HTMLDivElement;
 }
 
+interface AmbientTrafficActor {
+  rig: BuiltCarRig;
+  s: number;
+  d: number;
+  speedMs: number;
+  beamL: ReturnType<typeof createVolumetricLightCone>;
+  beamR: ReturnType<typeof createVolumetricLightCone>;
+  tailGlow: THREE.PointLight;
+}
+
 export interface RaceStartConfig {
   mode?: DriveMode;
   timeOfDay?: TimeOfDay;
+  weather?: WeatherMode;
   driverSettings?: DriverSettings;
   trackId: TrackId;
   laps?: number;
@@ -260,7 +281,7 @@ export interface RaceStartConfig {
   onSendTelemetry?: (tel: Omit<PeerTelemetry, 'uid'>) => void;
 }
 
-const CAMERA_ORDER: CameraMode[] = ['chase', 'close', 'hood', 'cockpit'];
+const CAMERA_ORDER: CameraMode[] = ['chase', 'close', 'hood', 'cockpit', 'showcase'];
 const FIXED_DT = 1 / 120; // 120Hz deterministic physics step
 const MAX_SUBSTEPS_PER_FRAME = 8; // Up to 66ms/frame real-time parity without slow-mo or spiral-of-death
 const COUNTDOWN_TOTAL_MS = 3400;
@@ -274,8 +295,11 @@ export class RaceEngine {
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
   private envMap: THREE.Texture;
+  private readonly envMapCache = new Map<string, THREE.Texture>();
   private atmosphere: ReturnType<typeof setupAtmosphere>;
   private post: ReturnType<typeof createPostPipeline>;
+  private planarReflector: PlanarRoadReflector;
+  private rainSystem: AtmosphericRainSystem;
   private track: BuiltTrack;
   private playerRig: BuiltCarRig;
   private physics: VehiclePhysics;
@@ -284,6 +308,7 @@ export class RaceEngine {
   private perfMon: PerformanceMonitor;
   private quality: QualityConfig;
   private rivals: RivalActor[] = [];
+  private ambientTraffic: AmbientTrafficActor[] = [];
   private audio: GameAudio;
   private config: RaceStartConfig;
   private mode: DriveMode;
@@ -306,6 +331,8 @@ export class RaceEngine {
     virtualWheelDeg: 0
   };
   private timeOfDay: TimeOfDay;
+  private weather: WeatherMode = 'clear';
+  private roadWetness = 0;
   private lighting: TimeOfDayLighting;
   private visualStage = 6;
   private steerSensitivity = 1.0;
@@ -318,6 +345,9 @@ export class RaceEngine {
   private qaLoopPaused = false;
   private cameraMode: CameraMode = 'chase';
   private camBlendTimer = 0;
+  private camPitchInertia = 0;
+  private camSuspOffset = 0;
+  private camRollInertia = 0;
   private time = 0;
   private finishS = 9600;
   private totalLaps = 1;
@@ -365,6 +395,8 @@ export class RaceEngine {
   private inTunnel = false;
   private headlightL!: THREE.SpotLight;
   private headlightR!: THREE.SpotLight;
+  private headlightBeamL!: ReturnType<typeof createVolumetricLightCone>;
+  private headlightBeamR!: ReturnType<typeof createVolumetricLightCone>;
   private tailGlowLight!: THREE.PointLight;
   private headlightLevel = 0.35;
 
@@ -421,13 +453,15 @@ export class RaceEngine {
     this.inputMgr = new UnifiedInputManager();
     this.telemetryOverlay = new DebugTelemetryOverlay(document.body);
     this.timeOfDay = config.timeOfDay || config.driverSettings?.timeOfDay || 'day';
-    this.quality = config.quality || getQualityConfig('balanced');
+    this.weather = config.weather || config.driverSettings?.weather || 'clear';
+    this.roadWetness = this.weather === 'rain' ? 1.0 : 0.0;
+    this.quality = config.quality || getQualityConfig('medium');
     this.stats = computeCarStats(config.playerCar);
     this.perfMon = new PerformanceMonitor(this.quality.preset);
     this.labelsLayer.innerHTML = '';
 
     const trackDef = getTrackDef(config.trackId);
-    this.lighting = getTimeOfDayLighting(this.timeOfDay, trackDef);
+    this.lighting = getTimeOfDayLighting(this.timeOfDay, trackDef, this.weather);
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
@@ -442,7 +476,7 @@ export class RaceEngine {
 
     this.scene = new THREE.Scene();
 
-    // Technique 07: Photographic sunlit/golden-hour mountain-coast HDR PMREM reflections
+    // Technique 05 & 07: HDR PMREM reflections (day, golden hour, night skyline, rain overcast)
     this.envMap = createDaytimeEnvMap(this.renderer, {
       skyTop: this.lighting.skyTop,
       skyHorizon: this.lighting.skyHorizon,
@@ -451,6 +485,7 @@ export class RaceEngine {
       sunDir: this.lighting.sunDir,
       size: this.quality.envMapSize,
       timeOfDay: this.timeOfDay,
+      weather: this.weather,
       cloudDensity: this.lighting.cloudDensity,
       cloudTintTop: this.lighting.cloudTintTop,
       cloudTintBottom: this.lighting.cloudTintBottom
@@ -459,7 +494,7 @@ export class RaceEngine {
 
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.16, this.quality.drawDistance + 950);
 
-    // Technique 10 & Stage 4/5: Analytic Rayleigh/Mie sky + animated volumetric clouds
+    // Technique 10: Analytic Rayleigh/Mie sky + animated volumetric clouds + clear-night stars
     const sunPos = this.lighting.sunDir.clone().multiplyScalar(1400);
     this.atmosphere = setupAtmosphere(this.scene, {
       skyTop: this.lighting.skyTop,
@@ -467,11 +502,12 @@ export class RaceEngine {
       fogColor: this.lighting.fogColor,
       sunPos,
       quality: this.quality,
-      timeOfDay: this.timeOfDay
+      timeOfDay: this.timeOfDay,
+      weather: this.weather
     });
     this.atmosphere.setTimeOfDay(this.lighting);
 
-    // Natural lighting balance driven by TimeOfDay
+    // Natural lighting balance driven by TimeOfDay + Weather
     this.hemi = new THREE.HemisphereLight(
       this.lighting.hemiSkyColor,
       this.lighting.hemiGroundColor,
@@ -479,14 +515,23 @@ export class RaceEngine {
     );
     this.scene.add(this.hemi);
 
-    // Technique 05: Soft Directional Shadows tracking player vehicle along active sun vector
+    // Technique 06: Soft Directional Shadows tracking player vehicle along active sun/moon vector
     this.sun = new THREE.DirectionalLight(this.lighting.sunColor, this.lighting.sunIntensity);
     configureSunShadow(this.sun, this.quality, 46);
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
-    // Build continuous realistic 4-lane highway track, eroded mountains/skyscrapers, wave ocean & world event gates
-    this.track = buildTrack(config.trackId, this.quality);
+    // Technique 07: Real-Time Planar Reflection render target for wet asphalt & standing puddles
+    this.planarReflector = new PlanarRoadReflector(this.quality.planarReflectionScale);
+    this.planarReflector.uniforms.uRoadWetness.value = this.roadWetness;
+    this.planarReflector.uniforms.uRainIntensity.value = this.weather === 'rain' ? 1.0 : 0.0;
+
+    // Technique 09: 3D GPU-wrapped velocity-slanted rain streaks
+    this.rainSystem = new AtmosphericRainSystem(2200);
+    this.scene.add(this.rainSystem.points);
+
+    // Build continuous realistic 4-lane highway track, architectural urban blocks, wave ocean & world event gates
+    this.track = buildTrack(config.trackId, this.quality, this.planarReflector.uniforms);
     this.totalLaps =
       this.mode === 'freeroam'
         ? 1
@@ -500,7 +545,9 @@ export class RaceEngine {
       this.lighting.sunDir,
       this.lighting.sunColor,
       this.lighting.skyHorizon,
-      this.lighting.fogColor
+      this.lighting.fogColor,
+      this.timeOfDay,
+      this.weather
     );
     this.scene.add(this.track.group);
 
@@ -542,24 +589,35 @@ export class RaceEngine {
     });
     const hlTint = config.playerCar.bodyConfig.headlightTint;
     const hlHex = hlTint === 'ice_blue' ? 0xd4f1ff : hlTint === 'warm_gt' ? 0xffefd2 : 0xf0f7ff;
-    this.headlightL = new THREE.SpotLight(hlHex, 10, 74, 0.44, 0.64, 1.4);
+    this.headlightL = new THREE.SpotLight(hlHex, 10, 84, 0.44, 0.64, 1.35);
     this.headlightL.position.set(-0.72, 0.68, -2.05);
-    this.headlightL.target.position.set(-0.88, -0.18, -34);
-    this.headlightR = new THREE.SpotLight(hlHex, 10, 74, 0.44, 0.64, 1.4);
+    this.headlightL.target.position.set(-0.88, -0.18, -36);
+    this.headlightR = new THREE.SpotLight(hlHex, 10, 84, 0.44, 0.64, 1.35);
     this.headlightR.position.set(0.72, 0.68, -2.05);
-    this.headlightR.target.position.set(0.88, -0.18, -34);
-    this.tailGlowLight = new THREE.PointLight(0xff1828, 1.2, 7.5, 1.75);
+    this.headlightR.target.position.set(0.88, -0.18, -36);
+
+    // Technique 10: Volumetric 3D scattered headlight cones interacting with fog, night & rain
+    this.headlightBeamL = createVolumetricLightCone(hlHex, 26, 3.6);
+    this.headlightBeamL.mesh.position.set(-0.72, 0.66, -2.08);
+    this.headlightBeamL.mesh.rotation.x = -0.032;
+    this.headlightBeamR = createVolumetricLightCone(hlHex, 26, 3.6);
+    this.headlightBeamR.mesh.position.set(0.72, 0.66, -2.08);
+    this.headlightBeamR.mesh.rotation.x = -0.032;
+
+    this.tailGlowLight = new THREE.PointLight(0xff1828, 1.4, 8.5, 1.65);
     this.tailGlowLight.position.set(0, 0.50, 2.28);
     this.playerRig.root.add(
       this.headlightL,
       this.headlightL.target,
       this.headlightR,
       this.headlightR.target,
+      this.headlightBeamL.mesh,
+      this.headlightBeamR.mesh,
       this.tailGlowLight
     );
     this.scene.add(this.playerRig.root);
 
-    // Spawn online peers & circuit rivals only in Race mode
+    // Spawn online peers & circuit rivals in Race mode, or sculpted ambient traffic in Free Roam
     if (this.mode === 'race') {
       for (const peer of config.onlinePeers) {
         const carBuild =
@@ -573,10 +631,13 @@ export class RaceEngine {
         const carBuild = createAICarForPI(ai.pi, ai.seed);
         this.spawnRival(ai.id, ai.displayName, false, ai.pi, ai.tier, carBuild, ai.slot, ai.personality);
       }
+    } else if (this.quality.preset !== 'low') {
+      this.spawnAmbientTraffic();
     }
 
-    // Technique 11 & 12: Post-processing pipeline (subtle selective UnrealBloom + ACES OutputPass)
+    // Technique 11 & 12: Post-processing pipeline (selective Bloom + Velocity Motion Blur + Color Grading + ACES)
     this.post = createPostPipeline(this.renderer, this.scene, this.camera, this.quality);
+    this.post.setMotionState?.(0, 0, this.timeOfDay, this.weather, this.reduceMotion);
 
     this.countdownStartedAtMs = Date.now();
     if (this.mode === 'freeroam') {
@@ -603,6 +664,10 @@ export class RaceEngine {
     for (const r of this.rivals) {
       this.positionCarOnTrack(r.rig.root, r.s, r.d, r.h, r.yaw, r.pitch, r.roll);
     }
+    for (const tr of this.ambientTraffic) {
+      this.positionCarOnTrack(tr.rig.root, tr.s, tr.d, 0, 0, 0, 0);
+    }
+    this.syncVolumetricHeadlights(0);
     this.updateCamera(1, true, 0);
     try {
       this.renderer.compile(this.scene, this.camera);
@@ -624,11 +689,13 @@ export class RaceEngine {
     return this.timeOfDay;
   }
 
-  public setTimeOfDay(tod: TimeOfDay): void {
-    if (this.disposed || this.timeOfDay === tod) return;
-    this.timeOfDay = tod;
+  public getWeather(): WeatherMode {
+    return this.weather;
+  }
+
+  private applyEnvironmentLighting(): void {
     const trackDef = getTrackDef(this.config.trackId);
-    this.lighting = getTimeOfDayLighting(tod, trackDef);
+    this.lighting = getTimeOfDayLighting(this.timeOfDay, trackDef, this.weather);
 
     this.hemi.color.setHex(this.lighting.hemiSkyColor);
     this.hemi.groundColor.setHex(this.lighting.hemiGroundColor);
@@ -638,34 +705,111 @@ export class RaceEngine {
     this.sun.intensity = this.lighting.sunIntensity;
     this.renderer.toneMappingExposure = this.lighting.exposure;
 
-    const oldEnv = this.envMap;
-    this.envMap = createDaytimeEnvMap(this.renderer, {
-      skyTop: this.lighting.skyTop,
-      skyHorizon: this.lighting.skyHorizon,
-      groundColor: trackDef.terrainColor,
-      sunColor: this.lighting.sunColor,
-      sunDir: this.lighting.sunDir,
-      size: this.quality.envMapSize,
-      timeOfDay: tod,
-      cloudDensity: this.lighting.cloudDensity,
-      cloudTintTop: this.lighting.cloudTintTop,
-      cloudTintBottom: this.lighting.cloudTintBottom
-    });
+    const cacheKey = `${this.timeOfDay}_${this.weather}_${this.quality.envMapSize}`;
+    let nextEnv = this.envMapCache.get(cacheKey);
+    if (!nextEnv) {
+      nextEnv = createDaytimeEnvMap(this.renderer, {
+        skyTop: this.lighting.skyTop,
+        skyHorizon: this.lighting.skyHorizon,
+        groundColor: trackDef.terrainColor,
+        sunColor: this.lighting.sunColor,
+        sunDir: this.lighting.sunDir,
+        size: this.quality.envMapSize,
+        timeOfDay: this.timeOfDay,
+        weather: this.weather,
+        cloudDensity: this.lighting.cloudDensity,
+        cloudTintTop: this.lighting.cloudTintTop,
+        cloudTintBottom: this.lighting.cloudTintBottom
+      });
+      this.envMapCache.set(cacheKey, nextEnv);
+    }
+    this.envMap = nextEnv;
     this.scene.environment = this.envMap;
-    oldEnv.dispose();
 
     this.atmosphere.setTimeOfDay(this.lighting);
     this.track.setTimeOfDay?.(
       this.lighting.sunDir,
       this.lighting.sunColor,
       this.lighting.skyHorizon,
-      this.lighting.fogColor
+      this.lighting.fogColor,
+      this.timeOfDay,
+      this.weather
     );
     if (this.scene.fog && (this.scene.fog as THREE.FogExp2).isFogExp2) {
       const fog = this.scene.fog as THREE.FogExp2;
       const baseFog = this.quality.volumetricFog ? 0.00052 : 0.00038;
       fog.color.setHex(this.lighting.fogColor);
       fog.density = baseFog * this.lighting.fogDensityScale;
+    }
+    this.syncVolumetricHeadlights(0);
+    this.post.setMotionState?.(
+      this.lastPhysOut?.speedKmh ?? 0,
+      (this.lastPhysOut?.yawRateDegS ?? 0) * (Math.PI / 180),
+      this.timeOfDay,
+      this.weather,
+      this.reduceMotion
+    );
+  }
+
+  public setTimeOfDay(tod: TimeOfDay): void {
+    if (this.disposed || this.timeOfDay === tod) return;
+    this.timeOfDay = tod;
+    this.applyEnvironmentLighting();
+  }
+
+  public setWeather(weather: WeatherMode, instantWet = true): void {
+    if (this.disposed) return;
+    if (this.weather === weather) {
+      if (instantWet) {
+        this.roadWetness = weather === 'rain' ? 1.0 : 0.0;
+        this.planarReflector.uniforms.uRoadWetness.value = this.roadWetness;
+      }
+      return;
+    }
+    this.weather = weather;
+    if (instantWet) {
+      this.roadWetness = weather === 'rain' ? 1.0 : 0.0;
+    }
+    this.planarReflector.uniforms.uRoadWetness.value = this.roadWetness;
+    this.planarReflector.uniforms.uRainIntensity.value = weather === 'rain' ? 1.0 : 0.0;
+    this.track.setWeather?.(weather);
+    this.applyEnvironmentLighting();
+  }
+
+  private syncVolumetricHeadlights(steerAngleRad: number): void {
+    const isNight = this.timeOfDay === 'night';
+    const isDusk = this.timeOfDay === 'sunset' || this.timeOfDay === 'sunrise';
+    const isRain = this.weather === 'rain';
+    const isInterior = this.cameraMode === 'cockpit' || this.cameraMode === 'hood';
+    const showBeams = this.quality.volumetricBeams && !isInterior;
+
+    const beamAlpha = !showBeams
+      ? 0.0
+      : this.inTunnel
+        ? 0.92
+        : isNight
+          ? isRain
+            ? 0.96
+            : 0.76
+          : isDusk
+            ? isRain
+              ? 0.48
+              : 0.28
+            : isRain
+              ? 0.22
+              : 0.0;
+
+    this.headlightBeamL.setOpacity(beamAlpha);
+    this.headlightBeamR.setOpacity(beamAlpha);
+    const yawPan = THREE.MathUtils.clamp(-steerAngleRad * 0.42, -0.22, 0.22);
+    this.headlightBeamL.mesh.rotation.y = yawPan;
+    this.headlightBeamR.mesh.rotation.y = yawPan;
+
+    const trafficAlpha = this.quality.volumetricBeams ? beamAlpha * 0.72 : 0.0;
+    for (const tr of this.ambientTraffic) {
+      tr.beamL.setOpacity(trafficAlpha);
+      tr.beamR.setOpacity(trafficAlpha);
+      tr.tailGlow.intensity = isNight ? 2.4 : isDusk || isRain ? 1.4 : 0.45;
     }
   }
 
@@ -729,6 +873,9 @@ export class RaceEngine {
     if (settings.timeOfDay && settings.timeOfDay !== this.timeOfDay) {
       this.setTimeOfDay(settings.timeOfDay);
     }
+    if (settings.weather && settings.weather !== this.weather) {
+      this.setWeather(settings.weather, true);
+    }
   }
 
   private exposeQAHook(): void {
@@ -746,18 +893,41 @@ export class RaceEngine {
       setTimeOfDay: (tod: TimeOfDay) => {
         this.setTimeOfDay(tod);
       },
+      setWeather: (weather: WeatherMode) => {
+        this.setWeather(weather, true);
+      },
       setVisualStage: (stage: number) => {
         this.setVisualStage(stage);
       },
-      setStageCamera: (s = 2760, tod: TimeOfDay = 'day', stage = 6) => {
+      setStageCamera: (s = 2760, tod: TimeOfDay = 'day', stage = 6, weather?: WeatherMode) => {
         this.phase = 'racing';
         this.startAtMs = Date.now() - 10;
         this.physics.reset(s, 1.4);
         this.prevPose = { s, d: 1.4, h: 0, yaw: 0 };
         this.currPose = { s, d: 1.4, h: 0, yaw: 0 };
         this.positionCarOnTrack(this.playerRig.root, s, 1.4, 0, 0, 0, 0);
-        this.setTimeOfDay(tod);
+        const nextWeather = weather ?? this.weather;
+        const envChanged = tod !== this.timeOfDay || nextWeather !== this.weather;
+        this.timeOfDay = tod;
+        this.weather = nextWeather;
+        this.roadWetness = nextWeather === 'rain' ? 1.0 : 0.0;
+        this.planarReflector.uniforms.uRoadWetness.value = this.roadWetness;
+        this.planarReflector.uniforms.uRainIntensity.value = nextWeather === 'rain' ? 1.0 : 0.0;
+        this.track.setWeather?.(nextWeather);
+        if (envChanged) {
+          this.applyEnvironmentLighting();
+        }
         this.setVisualStage(stage);
+
+        // Pose ambient traffic vehicles naturally ahead in outer lanes for realistic street depth & wet reflections
+        if (this.ambientTraffic.length >= 2) {
+          this.ambientTraffic[0].s = s + 44;
+          this.ambientTraffic[0].d = -5.8;
+          this.positionCarOnTrack(this.ambientTraffic[0].rig.root, s + 44, -5.8, 0, 0, 0, 0);
+          this.ambientTraffic[1].s = s + 88;
+          this.ambientTraffic[1].d = 6.4;
+          this.positionCarOnTrack(this.ambientTraffic[1].rig.root, s + 88, 6.4, 0, 0, 0, 0);
+        }
 
         const smp = this.track.sampleAt(s);
         const carPos = this.playerRig.root.position.clone();
@@ -782,8 +952,33 @@ export class RaceEngine {
         const sunOffset = this.lighting.sunDir.clone().multiplyScalar(115);
         this.sun.position.copy(carPos).add(sunOffset);
         this.sun.target.position.copy(carPos);
+        this.syncVolumetricHeadlights(0);
         this.atmosphere.update(camPos, this.time);
         this.track.updateDecor(this.time, 0.016);
+        this.rainSystem.update(
+          0.016,
+          camPos,
+          this.scratchCarVel.set(0, 0, 0),
+          this.weather === 'rain' ? this.quality.rainDensityScale : 0
+        );
+        this.planarReflector.updateEnvironmentState(
+          this.roadWetness,
+          this.weather === 'rain' ? 1.0 : 0.0,
+          this.time
+        );
+        if (this.roadWetness > 0.015 && this.quality.planarReflectionScale > 0) {
+          const reflSmp = this.track.sampleAt(s + 14);
+          this.planarReflector.render(
+            this.renderer,
+            this.scene,
+            this.camera,
+            reflSmp.pos,
+            reflSmp.up,
+            this.track.roadMeshes
+          );
+        }
+        this.post.setMotionState?.(0, 0, this.timeOfDay, this.weather, this.reduceMotion);
+        this.post.render();
       },
       releaseStageCamera: () => {
         this.stageCameraLock = null;
@@ -974,6 +1169,40 @@ export class RaceEngine {
             }
           );
 
+          this.syncVolumetricHeadlights(out.steerAngle);
+          this.track.updateDecor(this.time, Math.min(0.25, n * FIXED_DT));
+          this.scratchCarFwd.set(0, 0, -1).applyQuaternion(this.playerRig.root.quaternion);
+          this.scratchCarVel.copy(this.scratchCarFwd).multiplyScalar(out.speedMs);
+          this.rainSystem.update(
+            Math.min(0.25, n * FIXED_DT),
+            this.camera.position,
+            this.scratchCarVel,
+            this.weather === 'rain' && !this.inTunnel ? this.quality.rainDensityScale : 0
+          );
+          this.planarReflector.updateEnvironmentState(
+            this.roadWetness,
+            this.weather === 'rain' ? 1.0 : 0.0,
+            this.time
+          );
+          if (this.roadWetness > 0.015 && this.quality.planarReflectionScale > 0 && !this.inTunnel) {
+            const reflSmp = this.track.sampleAt(out.s + 14);
+            this.planarReflector.render(
+              this.renderer,
+              this.scene,
+              this.camera,
+              reflSmp.pos,
+              reflSmp.up,
+              this.track.roadMeshes
+            );
+          }
+          this.post.setMotionState?.(
+            out.speedKmh,
+            out.yawRateDegS * (Math.PI / 180),
+            this.timeOfDay,
+            this.weather,
+            this.reduceMotion
+          );
+
           this.post.render();
           this.lastTs = performance.now();
           this.accumulator = 0;
@@ -982,6 +1211,7 @@ export class RaceEngine {
           this.config.onHUD({
             mode: this.mode,
             timeOfDay: this.timeOfDay,
+            weather: this.weather,
             phase: this.phase,
             countdownNum: 0,
             lightsLit: 6,
@@ -1068,6 +1298,8 @@ export class RaceEngine {
         handlingMode: this.handlingMode,
         feelProfile: this.feelProfile,
         timeOfDay: this.timeOfDay,
+        weather: this.weather,
+        roadWetness: Number(this.roadWetness.toFixed(3)),
         visualStage: this.visualStage,
         isClosedLoop: this.track.isClosedLoop,
         totalLength: Number(this.track.totalLength.toFixed(1)),
@@ -1248,14 +1480,57 @@ export class RaceEngine {
     });
   }
 
+  private spawnAmbientTraffic(): void {
+    const specs: Array<{ chassis: ChassisId; paint: string; s: number; d: number; speedMs: number }> = [
+      { chassis: 'monarch_lux', paint: '#1e293b', s: 135, d: -6.2, speedMs: 22 },
+      { chassis: 'titan_e_suv', paint: '#334155', s: 310, d: 6.4, speedMs: 24 },
+      { chassis: 'stuttgart_99x', paint: '#e2e8f0', s: 486, d: -5.8, speedMs: 26 },
+      { chassis: 'gt_apex', paint: '#475569', s: 690, d: 6.2, speedMs: 23 }
+    ];
+    for (const sp of specs) {
+      const carBuild = createPresetCarForChassis(sp.chassis);
+      carBuild.bodyConfig = { ...carBuild.bodyConfig, paintColor: sp.paint };
+      const rig = buildCarMesh(carBuild, {
+        fresnelEnabled: false,
+        contactAO: this.quality.contactAO,
+        detailLevel: 'low'
+      });
+      rig.setExhaustState(false, false, false, false, 0, false);
+
+      const beamL = createVolumetricLightCone(0xfff1d6, 18, 2.5);
+      beamL.mesh.position.set(-0.68, 0.62, -2.02);
+      beamL.mesh.rotation.x = -0.035;
+      const beamR = createVolumetricLightCone(0xfff1d6, 18, 2.5);
+      beamR.mesh.position.set(0.68, 0.62, -2.02);
+      beamR.mesh.rotation.x = -0.035;
+
+      const tailGlow = new THREE.PointLight(0xff1e2d, 1.4, 6.5, 1.7);
+      tailGlow.position.set(0, 0.52, 2.22);
+
+      rig.root.add(beamL.mesh, beamR.mesh, tailGlow);
+      this.scene.add(rig.root);
+      this.ambientTraffic.push({
+        rig,
+        s: sp.s,
+        d: sp.d,
+        speedMs: sp.speedMs,
+        beamL,
+        beamR,
+        tailGlow
+      });
+    }
+  }
+
   public setQuality(q: QualityConfig): void {
     this.quality = q;
     this.perfMon.setPreset(q.preset);
     configureSunShadow(this.sun, q, 46);
     this.post.setQuality(q);
+    this.planarReflector.setScale(q.planarReflectionScale);
     this.tireMarks.setMaxSegments(q.maxTireMarkSegments);
     this.camera.far = q.drawDistance + 950;
     this.camera.updateProjectionMatrix();
+    this.syncVolumetricHeadlights(this.lastPhysOut?.steerAngle ?? 0);
     if (this.scene.fog && (this.scene.fog as THREE.FogExp2).isFogExp2) {
       const baseFog = q.volumetricFog ? 0.00052 : 0.00038;
       (this.scene.fog as THREE.FogExp2).density = baseFog * this.lighting.fogDensityScale;
@@ -2449,28 +2724,60 @@ export class RaceEngine {
       return;
     }
 
+    // Smooth physically-driven camera inertia from longitudinal braking/accel G, suspension bumps & lateral G
+    const longG = this.reduceMotion ? 0 : (this.lastPhysOut?.longitudinalG ?? 0);
+    const latG = this.reduceMotion ? 0 : (this.lastPhysOut?.lateralG ?? 0);
+    const suspBump = this.reduceMotion
+      ? 0
+      : (this.lastPhysOut?.suspBumpImpulse ?? 0) * 0.045 + (this.lastPhysOut?.kerbIntensity ?? 0) * 0.022;
+    const inertiaBlend = Math.min(1, dt * 8.5);
+    this.camPitchInertia += (THREE.MathUtils.clamp(-longG * 0.22, -0.28, 0.34) - this.camPitchInertia) * inertiaBlend;
+    this.camSuspOffset += (THREE.MathUtils.clamp(suspBump, -0.08, 0.12) - this.camSuspOffset) * Math.min(1, dt * 14);
+    this.camRollInertia += (THREE.MathUtils.clamp(latG * 0.016, -0.035, 0.035) - this.camRollInertia) * inertiaBlend;
+
     let distBack = 0;
     if (this.cameraMode === 'cockpit') {
-      this.scratchCamOffset.set(-0.26, 0.98, 0.14).applyQuaternion(carQuat);
+      this.scratchCamOffset.set(-0.26, 0.98 + this.camSuspOffset * 0.45, 0.14).applyQuaternion(carQuat);
       this.camDesiredPos.copy(carPos).add(this.scratchCamOffset);
       this.camDesiredLook
         .copy(this.camDesiredPos)
         .addScaledVector(this.scratchCarFwd, 40)
-        .addScaledVector(this.scratchCarUp, -0.06);
+        .addScaledVector(this.scratchCarUp, -0.06 - this.camPitchInertia * 1.4);
     } else if (this.cameraMode === 'hood') {
-      this.scratchCamOffset.set(0, 1.18, -0.58).applyQuaternion(carQuat);
+      this.scratchCamOffset.set(0, 1.18 + this.camSuspOffset * 0.5, -0.58).applyQuaternion(carQuat);
       this.camDesiredPos.copy(carPos).add(this.scratchCamOffset);
       this.camDesiredLook
         .copy(this.camDesiredPos)
         .addScaledVector(this.scratchCarFwd, 45)
-        .addScaledVector(this.scratchCarUp, -0.10);
+        .addScaledVector(this.scratchCarUp, -0.10 - this.camPitchInertia * 1.5);
+    } else if (this.cameraMode === 'showcase') {
+      const orbitAng = this.time * 0.38;
+      const maxOrbitLat = Math.max(4.2, smp.width * 0.5 + 1.8);
+      const rawSide = Math.sin(orbitAng) * 6.6;
+      const clampedSide = THREE.MathUtils.clamp(this.currPose.d + rawSide, -maxOrbitLat, maxOrbitLat) - this.currPose.d;
+      const alongOff = Math.cos(orbitAng) * 6.9;
+      this.camDesiredPos
+        .copy(carPos)
+        .addScaledVector(smp.right, clampedSide)
+        .addScaledVector(smp.tangent, alongOff)
+        .addScaledVector(smp.up, 1.68 + Math.sin(this.time * 0.7) * 0.22);
+      this.camDesiredLook
+        .copy(carPos)
+        .addScaledVector(this.scratchCarFwd, 1.2)
+        .addScaledVector(smp.up, 0.76);
     } else {
       const isClose = this.cameraMode === 'close';
       const absDrift = Math.abs(this.lastPhysOut?.driftAngleDeg ?? 0);
       const isSpinningDonut = absDrift > 52;
       const boostPull = (this.lastPhysOut?.isNitro ? 1.05 : isBoosting ? 0.8 : 0) + (isSpinningDonut ? 1.45 : 0);
-      distBack = (isClose ? 5.9 : 8.2) + Math.min(isClose ? 1.4 : 2.3, speedMs * 0.02) + boostPull;
-      const lift = (isClose ? 1.98 : 2.85) + (isAirborne ? 0.4 : 0) + (isSpinningDonut ? 0.45 : 0);
+      const brakePush = THREE.MathUtils.clamp(this.camPitchInertia * 0.85, -0.25, 0.38);
+      distBack = (isClose ? 5.85 : 8.15) + Math.min(isClose ? 1.35 : 2.25, speedMs * 0.02) + boostPull - brakePush;
+      const lift =
+        (isClose ? 1.96 : 2.82) +
+        (isAirborne ? 0.4 : 0) +
+        (isSpinningDonut ? 0.45 : 0) +
+        this.camSuspOffset +
+        this.camPitchInertia * 0.28;
 
       const headingDot = this.scratchCarFwd.dot(smp.tangent);
       const turnBlend = THREE.MathUtils.clamp((0.68 - headingDot) / 0.55, 0, 1);
@@ -2508,7 +2815,7 @@ export class RaceEngine {
       this.camDesiredLook
         .copy(carPos)
         .addScaledVector(followDir, isSpinningDonut ? 6 : 18)
-        .addScaledVector(smp.up, isClose ? 1.0 : 1.12);
+        .addScaledVector(smp.up, (isClose ? 1.0 : 1.12) - this.camPitchInertia * 0.55);
 
       const alongDot = followDir.dot(smp.tangent);
       const rawCamS = s - distBack * alongDot;
@@ -2543,7 +2850,7 @@ export class RaceEngine {
       this.camSmoothPos.copy(this.camDesiredPos);
       this.camSmoothLook.copy(this.camDesiredLook);
     } else {
-      const followRate = this.camBlendTimer > 0 ? 14 : 10.5;
+      const followRate = this.cameraMode === 'showcase' ? 6.5 : this.camBlendTimer > 0 ? 14 : 10.5;
       const t = 1 - Math.exp(-followRate * dt);
       this.camSmoothPos.lerp(this.camDesiredPos, t);
       this.camSmoothLook.lerp(this.camDesiredLook, t);
@@ -2557,15 +2864,25 @@ export class RaceEngine {
       this.camera.position.y += Math.cos(this.time * 67) * mag * 0.8;
     }
 
-    const targetUp = isInterior ? this.scratchCarUp : smp.up;
+    const targetUp = isInterior
+      ? this.scratchCarUp
+      : this.scratchCamOffset.copy(smp.up).addScaledVector(smp.right, this.camRollInertia).normalize();
     this.camera.up.lerp(targetUp, instant ? 1 : Math.min(1, dt * 10));
     this.camera.lookAt(this.camSmoothLook);
 
     const portraitFactor = this.camera.aspect < 1.05 ? THREE.MathUtils.clamp(1.05 - this.camera.aspect, 0, 0.6) : 0;
-    const baseFov = (this.cameraMode === 'cockpit' ? 68 : this.cameraMode === 'close' ? 63 : 59) + portraitFactor * 18;
-    const fovMotionScale = this.reduceMotion ? 0.35 : 1.0;
-    const boostFov = ((this.lastPhysOut?.isNitro ? 5.5 : 0) + (isBoosting ? 4.5 : 0)) * fovMotionScale;
-    const targetFov = baseFov + Math.min(17, (speedMs / 95) * 16) * fovMotionScale + boostFov;
+    const baseFov =
+      (this.cameraMode === 'cockpit'
+        ? 68
+        : this.cameraMode === 'close'
+          ? 63
+          : this.cameraMode === 'showcase'
+            ? 53
+            : 59) +
+      portraitFactor * 18;
+    const fovMotionScale = this.reduceMotion || this.cameraMode === 'showcase' ? 0.35 : 1.0;
+    const boostFov = ((this.lastPhysOut?.isNitro ? 5.0 : 0) + (isBoosting ? 4.0 : 0)) * fovMotionScale;
+    const targetFov = baseFov + Math.min(14, (speedMs / 95) * 13) * fovMotionScale + boostFov;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
     this.camera.updateProjectionMatrix();
   }
@@ -2609,6 +2926,14 @@ export class RaceEngine {
     const simDt = rawDtSec * timeScale;
     this.time += simDt;
 
+    // Smooth road wetness accumulation & post-storm evaporation
+    const targetWet = this.weather === 'rain' ? 1.0 : 0.0;
+    const wetRate = this.weather === 'rain' ? 0.45 : 0.16;
+    this.roadWetness += (targetWet - this.roadWetness) * Math.min(1, rawDtSec * wetRate);
+    this.planarReflector.uniforms.uRoadWetness.value = this.roadWetness;
+    this.planarReflector.uniforms.uRainIntensity.value = this.weather === 'rain' ? 1.0 : 0.0;
+    this.planarReflector.uniforms.uRoadTime.value = this.time;
+
     const ctrl = this.readControls(rawDtSec);
 
     // 120Hz Fixed-Timestep Accumulator (deterministic physics regardless of monitor 30/60/120Hz!)
@@ -2624,6 +2949,20 @@ export class RaceEngine {
     }
     if (steps === MAX_SUBSTEPS_PER_FRAME && this.accumulator > FIXED_DT) {
       this.accumulator = FIXED_DT * 0.5;
+    }
+
+    // Advance sculpted ambient traffic smoothly in Free Roam when stage camera is unlocked
+    if (!this.stageCameraLock && this.ambientTraffic.length > 0) {
+      for (const tr of this.ambientTraffic) {
+        tr.s += tr.speedMs * simDt;
+        if (this.track.isClosedLoop) {
+          tr.s = ((tr.s % this.track.totalLength) + this.track.totalLength) % this.track.totalLength;
+        } else if (tr.s > this.track.totalLength - 40) {
+          tr.s = 25;
+        }
+        this.positionCarOnTrack(tr.rig.root, tr.s, tr.d, 0, 0, 0, 0);
+        tr.rig.spinWheels(tr.speedMs * simDt, 0);
+      }
     }
 
     const alpha = THREE.MathUtils.clamp(this.accumulator / FIXED_DT, 0, 1);
@@ -2687,24 +3026,26 @@ export class RaceEngine {
       this.sun.position.copy(carWorld).addScaledVector(this.lighting.sunDir, 115);
       this.sun.target.position.copy(carWorld);
 
-      // Dynamic 3D forward headlight beam & rear brake-light asphalt reflection
-      const isNightOrTwilightTrack =
-        this.config.trackId === 'tokyo_neon_bay' || this.config.trackId === 'yas_grand_circuit';
+      // Dynamic 3D forward headlight beam, volumetric scatter cones & rear brake-light asphalt reflection
       const targetHlIntensity = this.inTunnel
-        ? 30.0
-        : this.timeOfDay === 'sunset' || isNightOrTwilightTrack
-        ? 22.0
-        : this.timeOfDay === 'sunrise'
-        ? 14.5
-        : 7.5;
+        ? 34.0
+        : this.timeOfDay === 'night'
+          ? 32.0
+          : this.timeOfDay === 'sunset'
+            ? 22.0
+            : this.weather === 'rain'
+              ? 18.0
+              : this.timeOfDay === 'sunrise'
+                ? 14.5
+                : 6.5;
       this.headlightLevel += (targetHlIntensity - this.headlightLevel) * Math.min(1, rawDtSec * 5.5);
       this.headlightL.intensity = this.headlightLevel;
       this.headlightR.intensity = this.headlightLevel;
-      // Adaptive cornering headlights subtly pan toward steered front wheel angle!
       const cornerBeamShift = THREE.MathUtils.clamp(-out.steerAngle * 14.0, -4.5, 4.5);
       this.headlightL.target.position.x = -0.88 + cornerBeamShift;
       this.headlightR.target.position.x = 0.88 + cornerBeamShift;
-      this.tailGlowLight.intensity = out.isBraking ? 5.2 : 1.35;
+      this.tailGlowLight.intensity = out.isBraking ? 5.6 : this.timeOfDay === 'night' ? 2.2 : 1.35;
+      this.syncVolumetricHeadlights(out.steerAngle);
 
       // Update optional 3D Dynamic Driving Line & Live Debug Telemetry Overlay
       this.drivingLineMesh.update(this.track, visS, out.speedMs);
@@ -2782,10 +3123,60 @@ export class RaceEngine {
     this.track.updateDecor(this.time, simDt);
     this.updateCamera(rawDtSec, false, this.lastPhysOut?.speedMs ?? 0);
     this.atmosphere.update(this.camera.position, this.time);
+
+    // Update 3D GPU rain streaks slanted by car velocity (auto-hidden inside tunnels & clear weather)
+    const carSpeedMs = this.stageCameraLock ? 0 : (this.lastPhysOut?.speedMs ?? 0);
+    this.scratchCarFwd.set(0, 0, -1).applyQuaternion(this.playerRig.root.quaternion);
+    this.scratchCarVel.copy(this.scratchCarFwd).multiplyScalar(carSpeedMs);
+    this.rainSystem.update(
+      rawDtSec,
+      this.camera.position,
+      this.scratchCarVel,
+      this.weather === 'rain' && !this.inTunnel ? this.quality.rainDensityScale : 0
+    );
+
     this.updateRivalLabels();
+
+    // Render live Planar Road Reflection pass whenever wet asphalt / puddles are visible!
+    this.planarReflector.updateEnvironmentState(
+      this.roadWetness,
+      this.weather === 'rain' && !this.inTunnel ? 1.0 : 0.0,
+      this.time
+    );
+    if (this.roadWetness > 0.015 && this.quality.planarReflectionScale > 0 && !this.inTunnel) {
+      const reflSmp = this.track.sampleAt(this.currPose.s + 14);
+      this.planarReflector.render(
+        this.renderer,
+        this.scene,
+        this.camera,
+        reflSmp.pos,
+        reflSmp.up,
+        this.track.roadMeshes
+      );
+    }
+
+    // Update controlled high-speed peripheral velocity motion blur & cinematic color grading
+    this.post.setMotionState?.(
+      this.stageCameraLock ? 0 : (this.lastPhysOut?.speedKmh ?? 0),
+      (this.lastPhysOut?.yawRateDegS ?? 0) * (Math.PI / 180),
+      this.timeOfDay,
+      this.weather,
+      this.reduceMotion
+    );
 
     this.post.render();
     const perfSnap = this.perfMon.recordFrame(rawDtMs, this.renderer);
+
+    // Dynamic resolution scaling safety floor when frame-times exceed budget on mobile/integrated GPUs
+    if (perfSnap.dynamicResScale < 0.995) {
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      const targetPr = Math.min(window.devicePixelRatio || 1, this.quality.pixelRatioCap) * perfSnap.dynamicResScale;
+      if (Math.abs(this.renderer.getPixelRatio() - targetPr) > 0.06) {
+        this.renderer.setPixelRatio(targetPr);
+        this.renderer.setSize(w, h);
+      }
+    }
 
     if (ts - this.lastHudAt > 45 && this.lastPhysOut) {
       this.lastHudAt = ts;
@@ -2797,6 +3188,7 @@ export class RaceEngine {
       this.config.onHUD({
         mode: this.mode,
         timeOfDay: this.timeOfDay,
+        weather: this.weather,
         phase: this.phase,
         countdownNum,
         lightsLit: this.lastLightsLit,
@@ -2872,16 +3264,33 @@ export class RaceEngine {
     this.drivingLineMesh.dispose(this.scene);
     this.audio.updateEngine(0, 0, false, false, false, 0, false);
 
+    this.headlightBeamL.dispose();
+    this.headlightBeamR.dispose();
     this.playerRig.dispose();
     for (const r of this.rivals) {
       r.rig.dispose();
       r.labelEl.remove();
     }
+    for (const tr of this.ambientTraffic) {
+      tr.beamL.dispose();
+      tr.beamR.dispose();
+      tr.rig.dispose();
+    }
+    this.planarReflector.dispose();
+    this.rainSystem.dispose();
     this.tireMarks.dispose();
     this.vfx.dispose();
     this.track.dispose();
     this.post.dispose();
-    this.envMap.dispose();
+    const disposedSet = new Set<THREE.Texture>();
+    for (const tex of this.envMapCache.values()) {
+      tex.dispose();
+      disposedSet.add(tex);
+    }
+    this.envMapCache.clear();
+    if (!disposedSet.has(this.envMap)) {
+      this.envMap.dispose();
+    }
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.labelsLayer.innerHTML = '';

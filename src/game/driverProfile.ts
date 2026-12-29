@@ -10,7 +10,8 @@ import type { DriverProfile } from '../services/firestoreService';
 
 import type { DrivingFeelProfileId } from './handlingProfiles';
 
-export type DriverTimeOfDay = 'sunrise' | 'day' | 'sunset';
+export type DriverTimeOfDay = 'sunrise' | 'day' | 'sunset' | 'night';
+export type DriverWeatherMode = 'clear' | 'rain';
 export type MobileSteerMode = 'buttons' | 'wheel' | 'tilt';
 
 export interface AudioVolumes {
@@ -39,6 +40,7 @@ export interface DriverSettings {
   brakeSensitivity: number;    // 0.6..1.5
   controllerDeadzone: number;  // 0.02..0.25
   timeOfDay: DriverTimeOfDay;
+  weather: DriverWeatherMode;
   reduceMotion: boolean;
   lang: 'ar' | 'en';
   volumes: AudioVolumes;
@@ -214,6 +216,7 @@ export const DEFAULT_DRIVER_SETTINGS: DriverSettings = {
   brakeSensitivity: 1.0,
   controllerDeadzone: 0.07,
   timeOfDay: 'day',
+  weather: 'clear',
   reduceMotion: false,
   lang: 'ar',
   volumes: {
@@ -236,9 +239,13 @@ export function loadDriverSettings(): DriverSettings {
     if (!raw) return { ...DEFAULT_DRIVER_SETTINGS, volumes: { ...DEFAULT_DRIVER_SETTINGS.volumes } };
     const parsed = JSON.parse(raw) as Partial<DriverSettings>;
     const tod: DriverTimeOfDay =
-      parsed.timeOfDay === 'sunrise' || parsed.timeOfDay === 'day' || parsed.timeOfDay === 'sunset'
+      parsed.timeOfDay === 'sunrise' ||
+      parsed.timeOfDay === 'day' ||
+      parsed.timeOfDay === 'sunset' ||
+      parsed.timeOfDay === 'night'
         ? parsed.timeOfDay
         : 'day';
+    const weather: DriverWeatherMode = parsed.weather === 'rain' ? 'rain' : 'clear';
     const feelProfile: DrivingFeelProfileId =
       parsed.feelProfile === 'comfort' || parsed.feelProfile === 'sport' || parsed.feelProfile === 'pro'
         ? parsed.feelProfile
@@ -268,6 +275,7 @@ export function loadDriverSettings(): DriverSettings {
       brakeSensitivity: clampRange(parsed.brakeSensitivity, 0.6, 1.5, 1.0),
       controllerDeadzone: clampRange(parsed.controllerDeadzone, 0.02, 0.25, 0.07),
       timeOfDay: tod,
+      weather,
       reduceMotion: Boolean(parsed.reduceMotion),
       lang: parsed.lang === 'en' ? 'en' : 'ar',
       volumes: {
